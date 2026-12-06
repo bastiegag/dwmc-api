@@ -268,7 +268,7 @@ describe('Monthly Summary API', () => {
         expect(body.data.totals.expenseTotal).toBe(20)
     })
 
-    it('Calculates income, expense, adjustment, transfer and net totals correctly', async () => {
+    it('Calculates income, expense, transfer and net totals correctly', async () => {
         const iso = '2026-06-10T00:00:00.000Z'
         transactions.push({
             id: 'i1',
@@ -304,15 +304,6 @@ describe('Monthly Summary API', () => {
             },
         })
         transactions.push({
-            id: 'a1',
-            userProfileId: 'profile-auth-user-1',
-            type: 'ADJUSTMENT',
-            amount: 50,
-            date: iso,
-            accountId: 'a1',
-            isArchived: false,
-        })
-        transactions.push({
             id: 't1',
             userProfileId: 'profile-auth-user-1',
             type: 'TRANSFER',
@@ -331,9 +322,8 @@ describe('Monthly Summary API', () => {
         const body = (await res.json()) as SuccessBody<any>
         expect(body.data.totals.incomeTotal).toBe(500)
         expect(body.data.totals.expenseTotal).toBe(200)
-        expect(body.data.totals.adjustmentTotal).toBe(50)
         expect(body.data.totals.transferTotal).toBe(100)
-        expect(body.data.totals.netTotal).toBe(350) // 500 - 200 + 50
+        expect(body.data.totals.netTotal).toBe(300) // 500 - 200
         expect(body.data.recentTransactions.length).toBe(3)
     })
 
@@ -366,7 +356,7 @@ describe('Monthly Summary API', () => {
             expect(body.data.topExpenseCategories[0].percentage).toBe(0)
     })
 
-    it('keeps fractional expenses, negative adjustments, and transfers exact', async () => {
+    it('keeps fractional expenses and transfers exact', async () => {
         const iso = '2026-06-12T00:00:00.000Z'
         transactions.push(
             {
@@ -383,15 +373,6 @@ describe('Monthly Summary API', () => {
                 userProfileId: 'profile-auth-user-1',
                 type: 'EXPENSE',
                 amount: '0.2',
-                date: iso,
-                accountId: 'a1',
-                isArchived: false,
-            },
-            {
-                id: 'negative-adjustment',
-                userProfileId: 'profile-auth-user-1',
-                type: 'ADJUSTMENT',
-                amount: '-0.1',
                 date: iso,
                 accountId: 'a1',
                 isArchived: false,
@@ -414,9 +395,8 @@ describe('Monthly Summary API', () => {
         const body = (await res.json()) as SuccessBody<any>
 
         expect(body.data.totals.expenseTotal).toBe(0.3)
-        expect(body.data.totals.adjustmentTotal).toBe(-0.1)
         expect(body.data.totals.transferTotal).toBe(0.3)
-        expect(body.data.totals.netTotal).toBe(-0.4)
+        expect(body.data.totals.netTotal).toBe(-0.3)
     })
 
     it('Does not include another user transactions', async () => {

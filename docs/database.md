@@ -45,19 +45,50 @@ in its isolated PostgreSQL service.
 
 Monetary API values reject null, blank strings, booleans, arrays, non-finite
 numbers, values outside `Decimal(12,2)`, and values with more than two decimal
-places. Numeric strings, zero where allowed, and negative adjustments remain
-supported.
+places. Numeric strings and zero where allowed remain supported.
 
 Financial columns use PostgreSQL `Decimal(12,2)`. API monetary inputs must be
 finite, within the `Decimal(12,2)` range, and have no more than two decimal
-places. Account adjustments may be negative; income, expenses, transfers, and
-budgets follow their type-specific non-negative or positive rules.
+places. Income, expenses, transfers, and budgets follow their type-specific
+positive or non-negative rules.
 
 Balances and monthly summaries use integer-cent arithmetic in services.
-`currentBalance` is calculated as starting balance plus income, adjustments,
-and incoming transfers, minus expenses and outgoing transfers. Budget spending
-includes only non-archived expenses in the selected UTC month. Decimal values
-are converted to JSON numbers only at the response boundary.
+`currentBalance` is calculated as starting balance plus income and incoming
+transfers, minus expenses and outgoing transfers. Budget spending includes only
+non-archived expenses in the selected UTC month. Decimal values are converted
+to JSON numbers only at the response boundary.
+
+The `20261206091000_remove_adjustment_transactions` migration preserves any
+legacy adjustment rows in `_TransactionAdjustmentArchive`. It folds the exact
+sum of non-archived adjustments into each associated account's
+`startingBalance`, including archived accounts, then removes the rows from the
+active transaction model and replaces the enum with `INCOME`, `EXPENSE`, and
+`TRANSFER`. Archived adjustments never affected calculated balances and are
+archived for audit only. The migration aborts if an active adjustment has no
+associated account, because its financial effect cannot be preserved safely.
+The migration is applied atomically by Prisma; take a database backup before
+deployment and validate the archived row count and account balances afterward.
+Restoring legacy rows requires a reviewed rollback because the active enum and
+starting-balance fold must be reversed together.
+
+Before deployment, record the results of these checks:
+
+```sql
+SELECT "isArchived", COUNT(*), COALESCE(SUM("amount"), 0)
+FROM "Transaction"
+WHERE "type" = 'ADJUSTMENT'
+GROUP BY "isArchived";
+
+SELECT "accountId", COUNT(*), SUM("amount")
+FROM "Transaction"
+WHERE "type" = 'ADJUSTMENT' AND "isArchived" = false
+GROUP BY "accountId";
+```
+
+The first query provides the archive count and Decimal total; the second
+identifies every account whose starting balance will be folded. Preserve both
+outputs with the deployment record and compare post-migration balances before
+releasing clients that no longer send the removed transaction type.
 
 ## Migration Workflow
 

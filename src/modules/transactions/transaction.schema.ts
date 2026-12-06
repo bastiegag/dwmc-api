@@ -6,7 +6,7 @@ const queryBooleanSchema = z
     .optional()
     .transform((value) => value === 'true')
 
-export const transactionTypeSchema = z.enum(['INCOME', 'EXPENSE', 'TRANSFER', 'ADJUSTMENT'])
+export const transactionTypeSchema = z.enum(['INCOME', 'EXPENSE', 'TRANSFER'])
 
 export const transactionDateSchema = z
     .string()
@@ -62,19 +62,10 @@ const transferSchema = z.object({
     note: noteSchema,
 })
 
-const adjustmentSchema = z.object({
-    type: z.literal('ADJUSTMENT'),
-    amount: monetaryNumberSchema,
-    date: transactionDateSchema,
-    accountId: z.string().min(1),
-    note: noteSchema,
-})
-
 export const createTransactionSchema = z.discriminatedUnion('type', [
     incomeSchema,
     expenseSchema,
     transferSchema,
-    adjustmentSchema,
 ])
 
 export const updateTransactionSchema = z.object({

@@ -22,7 +22,6 @@ export const calculateAccountBalances = async (
         const amount = toCents(total._sum.amount ?? 0)
         if (total.type === 'INCOME' && total.accountId) add(total.accountId, amount)
         if (total.type === 'EXPENSE' && total.accountId) add(total.accountId, -amount)
-        if (total.type === 'ADJUSTMENT' && total.accountId) add(total.accountId, amount)
         if (total.type === 'TRANSFER' && total.toAccountId) add(total.toAccountId, amount)
         if (total.type === 'TRANSFER' && total.fromAccountId) add(total.fromAccountId, -amount)
     }

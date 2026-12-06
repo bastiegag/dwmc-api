@@ -105,10 +105,6 @@ const ensureCategoryOwned = async (
     return cat
 }
 
-const isMonetaryTransaction = (type: TransactionKind) => {
-    return type === 'INCOME' || type === 'EXPENSE' || type === 'TRANSFER'
-}
-
 const ensurePositiveAmount = (amount: number) => {
     if (!Number.isFinite(amount)) {
         throw new AppError('VALIDATION_ERROR', 'Amount must be finite', 422)
@@ -257,17 +253,6 @@ export const createTransaction = async (authUser: AuthUser, input: CreateTransac
         ensurePositiveAmount(input.amount)
     }
 
-    if (input.type === 'ADJUSTMENT') {
-        if (!input.accountId)
-            throw new AppError(
-                'VALIDATION_ERROR',
-                'Adjustment transactions require an account.',
-                422,
-            )
-        await ensureAccountOwned(input.accountId, profile.id)
-        // amount may be negative, zero, or positive
-    }
-
     // Normalize fields for storage
     const data: Prisma.TransactionUncheckedCreateInput = {
         type: input.type,
@@ -339,11 +324,7 @@ export const updateTransaction = async (
 
     applyUpdateRelationFields(data, input, existing, resultingType)
 
-    if (
-        resultingType === 'INCOME' ||
-        resultingType === 'EXPENSE' ||
-        resultingType === 'ADJUSTMENT'
-    ) {
+    if (resultingType === 'INCOME' || resultingType === 'EXPENSE') {
         const accountId = input.accountId !== undefined ? input.accountId : existing.accountId
         if (!accountId) {
             throw new AppError(
@@ -358,7 +339,7 @@ export const updateTransaction = async (
 
     // Validate amounts per type
     const amountToCheck = input.amount !== undefined ? input.amount : Number(existing.amount)
-    if (isMonetaryTransaction(resultingType)) ensurePositiveAmount(amountToCheck)
+    ensurePositiveAmount(amountToCheck)
 
     const updated = await updateForUser(id, profile.id, data)
     if (!updated) throw new AppError('NOT_FOUND', 'Transaction not found', 404)

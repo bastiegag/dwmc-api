@@ -59,50 +59,6 @@ const configureSupabaseMock = () => {
     )
 }
 
-const expectTransactionEnvelope = (body: SuccessBody<any>) => {
-    expect(Object.keys(body).sort()).toEqual(['data'])
-    expect(new Set(Object.keys(body.data))).toEqual(
-        new Set([
-            'account',
-            'accountId',
-            'amount',
-            'createdAt',
-            'category',
-            'categoryId',
-            'date',
-            'fromAccount',
-            'fromAccountId',
-            'id',
-            'isArchived',
-            'merchant',
-            'note',
-            'toAccount',
-            'toAccountId',
-            'type',
-            'updatedAt',
-        ]),
-    )
-    expect(body.data).toMatchObject({
-        id: expect.any(String),
-        type: expect.any(String),
-        amount: expect.any(Number),
-        date: expect.any(String),
-        isArchived: expect.any(Boolean),
-        createdAt: expect.any(String),
-        updatedAt: expect.any(String),
-    })
-    expect(body.data).toHaveProperty('merchant')
-    expect(body.data).toHaveProperty('note')
-    expect(body.data).toHaveProperty('accountId')
-    expect(body.data).toHaveProperty('fromAccountId')
-    expect(body.data).toHaveProperty('toAccountId')
-    expect(body.data).toHaveProperty('categoryId')
-    expect(body.data).toHaveProperty('account')
-    expect(body.data).toHaveProperty('fromAccount')
-    expect(body.data).toHaveProperty('toAccount')
-    expect(body.data).toHaveProperty('category')
-}
-
 const expectTransactionListEnvelope = (body: MetaBody<any[]>) => {
     expect(Object.keys(body).sort()).toEqual(['data', 'meta'])
     expect(body.meta).toEqual(
@@ -324,7 +280,7 @@ describe('Transactions API', () => {
         expect(res.status).toBe(422)
     })
 
-    it('ADJUSTMENT can be negative', async () => {
+    it('rejects unsupported adjustment transaction types', async () => {
         // create account for user
         const profileRes = await app.request('/api/v1/auth/me', {
             headers: authHeader(TOKEN_USER_1),
@@ -355,10 +311,7 @@ describe('Transactions API', () => {
             }),
         })
 
-        expect(res.status).toBe(201)
-        const body = (await res.json()) as SuccessBody<any>
-        expectTransactionEnvelope(body)
-        expect(body.data.amount).toBe(-5)
+        expect(res.status).toBe(422)
     })
 
     it('Creating transaction validates account ownership', async () => {
@@ -534,7 +487,7 @@ describe('Transactions API', () => {
         expect(((await newAccount.json()) as any).data.currentBalance).toBe(170)
     })
 
-    it('Changes transaction type and normalizes its relations', async () => {
+    it('rejects changing a transaction to an unsupported type', async () => {
         accounts.push({
             id: 'type-account',
             userProfileId: 'profile-auth-user-1',
@@ -564,21 +517,7 @@ describe('Transactions API', () => {
             headers: { ...authHeader(TOKEN_USER_1), 'Content-Type': 'application/json' },
             body: JSON.stringify({ type: 'ADJUSTMENT', amount: -5 }),
         })
-        expect(update.status).toBe(200)
-        const body = (await update.json()) as any
-        expect(body.data).toMatchObject({
-            type: 'ADJUSTMENT',
-            amount: -5,
-            accountId: 'type-account',
-            categoryId: null,
-            fromAccountId: null,
-            toAccountId: null,
-        })
-
-        const account = await app.request('/api/v1/accounts/type-account', {
-            headers: authHeader(TOKEN_USER_1),
-        })
-        expect(((await account.json()) as any).data.currentBalance).toBe(95)
+        expect(update.status).toBe(422)
     })
 
     it('Changes transfer endpoints and recalculates both account balances', async () => {
@@ -671,7 +610,7 @@ describe('Transactions API', () => {
             method: 'POST',
             headers: { ...authHeader(TOKEN_USER_1), 'Content-Type': 'application/json' },
             body: JSON.stringify({
-                type: 'ADJUSTMENT',
+                type: 'EXPENSE',
                 amount: 1,
                 date: '2026-02-30',
                 accountId: 'account-1',

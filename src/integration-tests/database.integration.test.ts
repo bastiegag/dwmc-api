@@ -129,13 +129,6 @@ describe('PostgreSQL persistence and domain integration', () => {
         })
         await archiveTransaction(userOne, archived.id)
         await createTransaction(userOne, {
-            type: 'ADJUSTMENT',
-            amount: -0.3,
-            date: '2026-11-30',
-            accountId: account.id,
-            note: null,
-        })
-        await createTransaction(userOne, {
             type: 'INCOME',
             amount: 25,
             date: '2026-12-01',
@@ -146,8 +139,8 @@ describe('PostgreSQL persistence and domain integration', () => {
         const summary = await getMonthlySummary(userOne, { month: '2026-11', recentLimit: 10 })
         expect(summary.totals.incomeTotal).toBe(0.2)
         expect(summary.totals.expenseTotal).toBe(0)
-        expect(summary.recentTransactions).toHaveLength(2)
-        expect((await getAccountById(userOne, account.id)).currentBalance).toBe(125)
+        expect(summary.recentTransactions).toHaveLength(1)
+        expect((await getAccountById(userOne, account.id)).currentBalance).toBe(125.3)
 
         const stored = await prisma.transaction.findMany({
             where: { userProfile: { authUserId: userOne.id } },
@@ -156,7 +149,6 @@ describe('PostgreSQL persistence and domain integration', () => {
         expect(stored.map((transaction) => transaction.amount.toString())).toEqual([
             '0.2',
             '50',
-            '-0.3',
             '25',
         ])
     })

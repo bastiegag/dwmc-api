@@ -62,7 +62,7 @@ closes its HTTP and Prisma resources on shutdown signals.
 - `auth`: token middleware, profile synchronization, and `/auth/me`.
 - `sections` and `categories`: user-owned classification.
 - `accounts`: account CRUD and computed balances.
-- `transactions`: income, expense, transfer, and adjustment movements.
+- `transactions`: income, expense, and transfer movements.
 - `budgets`: monthly category budgets.
 - `summary`: monthly totals and recent transactions.
 
@@ -73,9 +73,9 @@ closes its HTTP and Prisma resources on shutdown signals.
   where the API explicitly supports historical references.
 - **Accounts:** user-owned financial locations with an optional starting balance
   and positive savings goal. Current balances are calculated rather than stored.
-- **Transactions:** income, expense, transfer, and adjustment movements.
-  Transfers use distinct source and destination accounts; adjustments are the
-  traceable reconciliation mechanism.
+- **Transactions:** income, expense, and transfer movements. Transfers use
+  distinct source and destination accounts. Account `startingBalance` remains
+  the editable reconciliation baseline.
 - **Budgets:** monthly spending targets for one category, with uniqueness by
   user, category, and month.
 - **Summary:** UTC-month activity totals and breakdowns, calculated from

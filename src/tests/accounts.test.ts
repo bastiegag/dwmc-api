@@ -221,13 +221,6 @@ const configurePrismaMocks = () => {
                 _sum: { amount: balanceSums.EXPENSE ?? 0 },
             },
             {
-                type: 'ADJUSTMENT',
-                accountId,
-                fromAccountId: null,
-                toAccountId: null,
-                _sum: { amount: balanceSums.ADJUSTMENT ?? 0 },
-            },
-            {
                 type: 'TRANSFER',
                 accountId: null,
                 fromAccountId: null,
@@ -644,7 +637,6 @@ describe('Accounts API', () => {
         balanceSums = {
             INCOME: 250.25,
             EXPENSE: 80.1,
-            ADJUSTMENT: -10,
             TRANSFER_IN: 50,
             TRANSFER_OUT: 20,
         }
@@ -655,7 +647,7 @@ describe('Accounts API', () => {
 
         expect(res.status).toBe(200)
         const body = (await res.json()) as SuccessBody<SerializedAccount>
-        expect(body.data.currentBalance).toBeCloseTo(290.15, 10)
+        expect(body.data.currentBalance).toBeCloseTo(300.15, 10)
     })
 
     it('calculates fractional cents exactly across negative balances and transfers', async () => {
@@ -677,7 +669,6 @@ describe('Accounts API', () => {
         balanceSums = {
             INCOME: 0.2,
             EXPENSE: 0.1,
-            ADJUSTMENT: -0.3,
             TRANSFER_IN: 0.4,
             TRANSFER_OUT: 0.2,
         }
@@ -688,7 +679,7 @@ describe('Accounts API', () => {
 
         expect(res.status).toBe(200)
         const body = (await res.json()) as SuccessBody<SerializedAccount>
-        expect(body.data.currentBalance).toBe(-0.1)
+        expect(body.data.currentBalance).toBe(0.2)
     })
 
     it('negative startingBalance is allowed for credit cards or loans', async () => {

@@ -104,7 +104,6 @@ enum TransactionType {
   INCOME
   EXPENSE
   TRANSFER
-  ADJUSTMENT
 }
 
 model Transaction {

@@ -99,12 +99,11 @@ baseline included once in the calculated balance; it does not create a
 transaction. `goal` is optional, positive, and valid only for savings
 accounts.
 
-Transactions use one of `INCOME`, `EXPENSE`, `TRANSFER`, or `ADJUSTMENT`.
-Income and expense use one account and may use a category. Transfers use
-different `fromAccountId` and `toAccountId` values and do not use a category.
-Adjustments may be negative, zero, or positive and do not use a category.
-Income, expense, and transfer amounts must be positive. Archived transactions
-are excluded from default lists, balances, summaries, and budget totals.
+Transactions use one of `INCOME`, `EXPENSE`, or `TRANSFER`. Income and expense
+use one account and may use a category. Transfers use different
+`fromAccountId` and `toAccountId` values and do not use a category. All
+transaction amounts must be positive. Archived transactions are excluded from
+default lists, balances, summaries, and budget totals.
 
 Sections and categories form a user-owned two-level hierarchy. A category's
 section must belong to the same user. Archived sections cannot receive new

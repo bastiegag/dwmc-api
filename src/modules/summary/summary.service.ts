@@ -47,7 +47,6 @@ type AccountAgg = {
     icon: string | null
     incomeTotalCents: bigint
     expenseTotalCents: bigint
-    adjustmentTotalCents: bigint
     transferInTotalCents: bigint
     transferOutTotalCents: bigint
     netTotalCents: bigint
@@ -90,7 +89,6 @@ export const getMonthlySummary = async (
         // Totals
         let incomeTotalCents = 0n
         let expenseTotalCents = 0n
-        let adjustmentTotalCents = 0n
         let transferTotalCents = 0n
 
         const expenseCategoryMap = new Map<string, CategoryAgg>()
@@ -115,7 +113,6 @@ export const getMonthlySummary = async (
                         icon: t.account?.icon ?? null,
                         incomeTotalCents: 0n,
                         expenseTotalCents: 0n,
-                        adjustmentTotalCents: 0n,
                         transferInTotalCents: 0n,
                         transferOutTotalCents: 0n,
                         netTotalCents: 0n,
@@ -155,7 +152,6 @@ export const getMonthlySummary = async (
                         icon: t.account?.icon ?? null,
                         incomeTotalCents: 0n,
                         expenseTotalCents: 0n,
-                        adjustmentTotalCents: 0n,
                         transferInTotalCents: 0n,
                         transferOutTotalCents: 0n,
                         netTotalCents: 0n,
@@ -181,30 +177,6 @@ export const getMonthlySummary = async (
                     entry.count += 1
                     expenseCategoryMap.set(key, entry)
                 }
-            } else if (t.type === 'ADJUSTMENT') {
-                adjustmentTotalCents += amountCents
-                if (t.accountId) {
-                    const key = t.accountId
-                    const existing = accountMap.get(key)
-                    const acc: AccountAgg = existing ?? {
-                        accountId: key,
-                        name: t.account?.name ?? null,
-                        type: t.account?.type ?? null,
-                        color: t.account?.color ?? null,
-                        icon: t.account?.icon ?? null,
-                        incomeTotalCents: 0n,
-                        expenseTotalCents: 0n,
-                        adjustmentTotalCents: 0n,
-                        transferInTotalCents: 0n,
-                        transferOutTotalCents: 0n,
-                        netTotalCents: 0n,
-                        transactionCount: 0,
-                    }
-                    acc.adjustmentTotalCents += amountCents
-                    acc.netTotalCents += amountCents
-                    acc.transactionCount += 1
-                    accountMap.set(key, acc)
-                }
             } else if (t.type === 'TRANSFER') {
                 transferTotalCents += amountCents
                 // fromAccount -> transferOut
@@ -219,7 +191,6 @@ export const getMonthlySummary = async (
                         icon: t.fromAccount?.icon ?? null,
                         incomeTotalCents: 0n,
                         expenseTotalCents: 0n,
-                        adjustmentTotalCents: 0n,
                         transferInTotalCents: 0n,
                         transferOutTotalCents: 0n,
                         netTotalCents: 0n,
@@ -242,7 +213,6 @@ export const getMonthlySummary = async (
                         icon: t.toAccount?.icon ?? null,
                         incomeTotalCents: 0n,
                         expenseTotalCents: 0n,
-                        adjustmentTotalCents: 0n,
                         transferInTotalCents: 0n,
                         transferOutTotalCents: 0n,
                         netTotalCents: 0n,
@@ -257,7 +227,7 @@ export const getMonthlySummary = async (
         }
 
         const transactionCount = allTx.length
-        const netTotalCents = incomeTotalCents - expenseTotalCents + adjustmentTotalCents
+        const netTotalCents = incomeTotalCents - expenseTotalCents
 
         // Build top categories arrays
         const topExpenseCategories = Array.from(expenseCategoryMap.entries())
@@ -298,7 +268,6 @@ export const getMonthlySummary = async (
             icon: a.icon,
             incomeTotal: fromCents(a.incomeTotalCents),
             expenseTotal: fromCents(a.expenseTotalCents),
-            adjustmentTotal: fromCents(a.adjustmentTotalCents),
             transferInTotal: fromCents(a.transferInTotalCents),
             transferOutTotal: fromCents(a.transferOutTotalCents),
             netTotal: fromCents(a.netTotalCents),
@@ -327,7 +296,6 @@ export const getMonthlySummary = async (
             totals: {
                 incomeTotal: fromCents(incomeTotalCents),
                 expenseTotal: fromCents(expenseTotalCents),
-                adjustmentTotal: fromCents(adjustmentTotalCents),
                 transferTotal: fromCents(transferTotalCents),
                 netTotal: fromCents(netTotalCents),
                 transactionCount,

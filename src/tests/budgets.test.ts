@@ -641,16 +641,6 @@ describe('Budgets API', () => {
             date: new Date(Date.UTC(2026, 5, 13)).toISOString(),
             isArchived: false,
         })
-        transactions.push({
-            id: 't8',
-            userProfileId: 'profile-auth-user-1',
-            categoryId: 'cat-exp',
-            type: 'ADJUSTMENT',
-            amount: 20,
-            date: new Date(Date.UTC(2026, 5, 14)).toISOString(),
-            isArchived: false,
-        })
-
         const res = await app.request('http://localhost/api/v1/budgets?month=2026-06', {
             headers: authHeader(TOKEN_USER_1),
         })
