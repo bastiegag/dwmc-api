@@ -1,5 +1,8 @@
 import type { Prisma, TransactionType } from '@prisma/client'
+import type { PrismaClient } from '@prisma/client'
 import { prisma } from '../../db/prisma.js'
+
+type TransactionQueryClient = PrismaClient | Prisma.TransactionClient
 
 type FindManyOptions = {
     includeArchived: boolean
@@ -71,8 +74,12 @@ export const countManyByUserProfileId = async (userProfileId: string, options: F
     return prisma.transaction.count({ where: buildWhere(userProfileId, options) })
 }
 
-export const findByIdForUser = async (id: string, userProfileId: string) => {
-    return prisma.transaction.findFirst({
+export const findByIdForUser = async (
+    id: string,
+    userProfileId: string,
+    db: TransactionQueryClient = prisma,
+) => {
+    return db.transaction.findFirst({
         where: { id, userProfileId },
         include: transactionInclude,
     })
@@ -81,8 +88,9 @@ export const findByIdForUser = async (id: string, userProfileId: string) => {
 export const createForUser = async (
     userProfileId: string,
     data: Prisma.TransactionUncheckedCreateInput,
+    db: TransactionQueryClient = prisma,
 ) => {
-    return prisma.transaction.create({
+    return db.transaction.create({
         data: { ...data, userProfileId },
         include: transactionInclude,
     })
@@ -92,9 +100,10 @@ export const updateForUser = async (
     id: string,
     userProfileId: string,
     data: Prisma.TransactionUpdateInput,
+    db: TransactionQueryClient = prisma,
 ) => {
     try {
-        return await prisma.transaction.update({
+        return await db.transaction.update({
             where: { id, userProfileId },
             data,
             include: transactionInclude,
@@ -107,9 +116,13 @@ export const updateForUser = async (
     }
 }
 
-export const archiveForUser = async (id: string, userProfileId: string) => {
+export const archiveForUser = async (
+    id: string,
+    userProfileId: string,
+    db: TransactionQueryClient = prisma,
+) => {
     try {
-        return await prisma.transaction.update({
+        return await db.transaction.update({
             where: { id, userProfileId },
             data: { isArchived: true },
             include: transactionInclude,
@@ -118,4 +131,17 @@ export const archiveForUser = async (id: string, userProfileId: string) => {
         if (isPrismaNotFoundError(e) && e.code === 'P2025') return null
         throw e
     }
+}
+
+export const lockTransactionForUpdate = async (
+    tx: Prisma.TransactionClient,
+    id: string,
+    userProfileId: string,
+) => {
+    await tx.$queryRaw`
+        SELECT "id"
+        FROM "Transaction"
+        WHERE "id" = ${id} AND "userProfileId" = ${userProfileId}
+        FOR UPDATE
+    `
 }

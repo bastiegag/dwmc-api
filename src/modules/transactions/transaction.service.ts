@@ -1,5 +1,5 @@
 import type { AuthUser } from '../../types/app.js'
-import type { Prisma } from '@prisma/client'
+import type { Prisma, PrismaClient } from '@prisma/client'
 import { AppError } from '../../shared/errors/AppError.js'
 import { getOrCreateUserProfile } from '../auth/auth.service.js'
 import { serializeDecimal } from '../../shared/money/decimal.js'
@@ -11,8 +11,13 @@ import {
     createForUser,
     updateForUser,
     archiveForUser,
+    lockTransactionForUpdate,
 } from './transaction.repository.js'
 import { findByIdForUser as findAccountByIdForUser } from '../accounts/account.repository.js'
+import {
+    lockAccountsForBalanceMutation,
+    runAccountBalanceTransaction,
+} from '../accounts/account-balance.repository.js'
 import { findByIdForUser as findCategoryByIdForUser } from '../categories/category.repository.js'
 import type { TransactionWithRelations } from './transaction.repository.js'
 import type {
@@ -73,9 +78,10 @@ const ensureAccountOwned = async (
     accountId: string | undefined,
     userProfileId: string,
     allowArchived = false,
+    db?: PrismaClient | Prisma.TransactionClient,
 ) => {
     if (!accountId) return null
-    const acct = await findAccountByIdForUser(accountId, userProfileId)
+    const acct = await findAccountByIdForUser(accountId, userProfileId, db)
     if (!acct) throw new AppError('NOT_FOUND', 'Account not found', 404)
     if (acct.isArchived && !allowArchived) {
         throw new AppError(
@@ -230,43 +236,55 @@ export const listTransactions = async (authUser: AuthUser, query: GetTransaction
 export const createTransaction = async (authUser: AuthUser, input: CreateTransactionInput) => {
     const profile = await getOrCreateUserProfile(authUser)
 
-    // Type-specific validations
-    if (input.type === 'INCOME' || input.type === 'EXPENSE') {
-        if (!input.accountId)
-            throw new AppError('VALIDATION_ERROR', 'Income transactions require an account.', 422)
-        await ensureAccountOwned(input.accountId, profile.id)
-        if (input.categoryId) await ensureCategoryOwned(input.categoryId, profile.id)
-        ensurePositiveAmount(input.amount)
-    }
+    return runAccountBalanceTransaction(async (tx) => {
+        const accountIds =
+            input.type === 'TRANSFER' ? [input.fromAccountId, input.toAccountId] : [input.accountId]
+        await lockAccountsForBalanceMutation(
+            tx,
+            profile.id,
+            accountIds.filter((id): id is string => Boolean(id)),
+        )
 
-    if (input.type === 'TRANSFER') {
-        if (!input.fromAccountId || !input.toAccountId)
-            throw new AppError(
-                'VALIDATION_ERROR',
-                'Transfer transactions require both fromAccountId and toAccountId.',
-                422,
-            )
-        if (input.fromAccountId === input.toAccountId)
-            throw new AppError('VALIDATION_ERROR', 'Transfer accounts must be different.', 422)
-        await ensureAccountOwned(input.fromAccountId, profile.id)
-        await ensureAccountOwned(input.toAccountId, profile.id)
-        ensurePositiveAmount(input.amount)
-    }
+        if (input.type === 'INCOME' || input.type === 'EXPENSE') {
+            if (!input.accountId)
+                throw new AppError(
+                    'VALIDATION_ERROR',
+                    'Income transactions require an account.',
+                    422,
+                )
+            await ensureAccountOwned(input.accountId, profile.id, false, tx)
+            if (input.categoryId) await ensureCategoryOwned(input.categoryId, profile.id)
+            ensurePositiveAmount(input.amount)
+        }
 
-    // Normalize fields for storage
-    const data: Prisma.TransactionUncheckedCreateInput = {
-        type: input.type,
-        amount: input.amount,
-        date: new Date(input.date),
-        merchant: 'merchant' in input ? (input.merchant ?? null) : null,
-        note: input.note ?? null,
-        userProfileId: profile.id,
-    }
+        if (input.type === 'TRANSFER') {
+            if (!input.fromAccountId || !input.toAccountId)
+                throw new AppError(
+                    'VALIDATION_ERROR',
+                    'Transfer transactions require both fromAccountId and toAccountId.',
+                    422,
+                )
+            if (input.fromAccountId === input.toAccountId)
+                throw new AppError('VALIDATION_ERROR', 'Transfer accounts must be different.', 422)
+            await ensureAccountOwned(input.fromAccountId, profile.id, false, tx)
+            await ensureAccountOwned(input.toAccountId, profile.id, false, tx)
+            ensurePositiveAmount(input.amount)
+        }
 
-    applyCreateRelationFields(data, input)
+        const data: Prisma.TransactionUncheckedCreateInput = {
+            type: input.type,
+            amount: input.amount,
+            date: new Date(input.date),
+            merchant: 'merchant' in input ? (input.merchant ?? null) : null,
+            note: input.note ?? null,
+            userProfileId: profile.id,
+        }
 
-    const created = await createForUser(profile.id, data)
-    return serializeTransaction(created)
+        applyCreateRelationFields(data, input)
+
+        const created = await createForUser(profile.id, data, tx)
+        return serializeTransaction(created)
+    })
 }
 
 export const getTransactionById = async (authUser: AuthUser, id: string) => {
@@ -282,74 +300,98 @@ export const updateTransaction = async (
     input: UpdateTransactionInput,
 ) => {
     const profile = await getOrCreateUserProfile(authUser)
-    const existing = await findByIdForUser(id, profile.id)
-    if (!existing) throw new AppError('NOT_FOUND', 'Transaction not found', 404)
+    return runAccountBalanceTransaction(async (tx) => {
+        await lockTransactionForUpdate(tx, id, profile.id)
+        const existing = await findByIdForUser(id, profile.id, tx)
+        if (!existing) throw new AppError('NOT_FOUND', 'Transaction not found', 404)
 
-    // If changing references, validate ownership
-    if (input.accountId)
-        await ensureAccountOwned(
-            input.accountId,
-            profile.id,
-            input.accountId === existing.accountId,
-        )
-    if (input.fromAccountId)
-        await ensureAccountOwned(
-            input.fromAccountId,
-            profile.id,
-            input.fromAccountId === existing.fromAccountId,
-        )
-    if (input.toAccountId)
-        await ensureAccountOwned(
-            input.toAccountId,
-            profile.id,
-            input.toAccountId === existing.toAccountId,
-        )
-    if (input.categoryId)
-        await ensureCategoryOwned(
-            input.categoryId,
-            profile.id,
-            input.categoryId === existing.categoryId,
-        )
-
-    // Merge and normalize based on resulting type
-    const resultingType = input.type ?? existing.type
-
-    const data: Prisma.TransactionUncheckedUpdateInput = {
-        ...(input.amount !== undefined ? { amount: input.amount } : {}),
-        ...(input.date !== undefined ? { date: new Date(input.date) } : {}),
-        ...(input.merchant !== undefined ? { merchant: input.merchant } : {}),
-        ...(input.note !== undefined ? { note: input.note } : {}),
-        ...(input.isArchived !== undefined ? { isArchived: input.isArchived } : {}),
-    }
-
-    applyUpdateRelationFields(data, input, existing, resultingType)
-
-    if (resultingType === 'INCOME' || resultingType === 'EXPENSE') {
-        const accountId = input.accountId !== undefined ? input.accountId : existing.accountId
-        if (!accountId) {
-            throw new AppError(
-                'VALIDATION_ERROR',
-                `${resultingType} transactions require an account.`,
-                422,
-            )
+        const resultingType = input.type ?? existing.type
+        const data: Prisma.TransactionUncheckedUpdateInput = {
+            ...(input.amount !== undefined ? { amount: input.amount } : {}),
+            ...(input.date !== undefined ? { date: new Date(input.date) } : {}),
+            ...(input.merchant !== undefined ? { merchant: input.merchant } : {}),
+            ...(input.note !== undefined ? { note: input.note } : {}),
+            ...(input.isArchived !== undefined ? { isArchived: input.isArchived } : {}),
         }
-    }
 
-    if (input.type !== undefined) data.type = input.type
+        applyUpdateRelationFields(data, input, existing, resultingType)
 
-    // Validate amounts per type
-    const amountToCheck = input.amount !== undefined ? input.amount : Number(existing.amount)
-    ensurePositiveAmount(amountToCheck)
+        if (resultingType === 'INCOME' || resultingType === 'EXPENSE') {
+            const accountId = input.accountId !== undefined ? input.accountId : existing.accountId
+            if (!accountId) {
+                throw new AppError(
+                    'VALIDATION_ERROR',
+                    `${resultingType} transactions require an account.`,
+                    422,
+                )
+            }
+        }
 
-    const updated = await updateForUser(id, profile.id, data)
-    if (!updated) throw new AppError('NOT_FOUND', 'Transaction not found', 404)
-    return serializeTransaction(updated)
+        if (input.type !== undefined) data.type = input.type
+
+        const accountIds = [
+            existing.accountId,
+            existing.fromAccountId,
+            existing.toAccountId,
+            data.accountId,
+            data.fromAccountId,
+            data.toAccountId,
+        ].filter((accountId): accountId is string => typeof accountId === 'string')
+        await lockAccountsForBalanceMutation(tx, profile.id, accountIds)
+
+        if (input.accountId)
+            await ensureAccountOwned(
+                input.accountId,
+                profile.id,
+                input.accountId === existing.accountId,
+                tx,
+            )
+        if (input.fromAccountId)
+            await ensureAccountOwned(
+                input.fromAccountId,
+                profile.id,
+                input.fromAccountId === existing.fromAccountId,
+                tx,
+            )
+        if (input.toAccountId)
+            await ensureAccountOwned(
+                input.toAccountId,
+                profile.id,
+                input.toAccountId === existing.toAccountId,
+                tx,
+            )
+        if (input.categoryId)
+            await ensureCategoryOwned(
+                input.categoryId,
+                profile.id,
+                input.categoryId === existing.categoryId,
+            )
+
+        const amountToCheck = input.amount !== undefined ? input.amount : Number(existing.amount)
+        ensurePositiveAmount(amountToCheck)
+
+        const updated = await updateForUser(id, profile.id, data, tx)
+        if (!updated) throw new AppError('NOT_FOUND', 'Transaction not found', 404)
+        return serializeTransaction(updated)
+    })
 }
 
 export const archiveTransaction = async (authUser: AuthUser, id: string) => {
     const profile = await getOrCreateUserProfile(authUser)
 
-    const archived = await archiveForUser(id, profile.id)
-    if (!archived) throw new AppError('NOT_FOUND', 'Transaction not found', 404)
-    return serializeTransaction(archived)
+    return runAccountBalanceTransaction(async (tx) => {
+        await lockTransactionForUpdate(tx, id, profile.id)
+        const existing = await findByIdForUser(id, profile.id, tx)
+        if (!existing) throw new AppError('NOT_FOUND', 'Transaction not found', 404)
+        const accountIds = [
+            existing.accountId,
+            existing.fromAccountId,
+            existing.toAccountId,
+        ].filter((accountId): accountId is string => typeof accountId === 'string')
+        await lockAccountsForBalanceMutation(tx, profile.id, accountIds)
+
+        const archived = await archiveForUser(id, profile.id, tx)
+        if (!archived) throw new AppError('NOT_FOUND', 'Transaction not found', 404)
+        return serializeTransaction(archived)
+    })
 }

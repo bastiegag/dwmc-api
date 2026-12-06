@@ -27,6 +27,7 @@ vi.mock('../lib/supabase.js', () => ({
 vi.mock('../db/prisma.js', () => ({
     prisma: {
         $queryRaw: vi.fn(),
+        $transaction: vi.fn(),
         userProfile: { upsert: vi.fn() },
         account: { findFirst: vi.fn(), findMany: vi.fn() },
         category: { findFirst: vi.fn() },
@@ -39,6 +40,7 @@ vi.mock('../db/prisma.js', () => ({
             aggregate: vi.fn(),
             groupBy: vi.fn(),
         },
+        accountBalanceAdjustment: { groupBy: vi.fn() },
     },
 }))
 
@@ -72,6 +74,8 @@ const expectTransactionListEnvelope = (body: MetaBody<any[]>) => {
 }
 
 const configurePrismaMocks = () => {
+    ;(prisma.$transaction as any).mockImplementation(async (operation: any) => operation(prisma))
+    ;(prisma.$queryRaw as any).mockResolvedValue([])
     ;(prisma.userProfile.upsert as any).mockImplementation(
         async ({ where, create, update }: any) => {
             const existing = profilesByAuthUserId.get(where.authUserId)
@@ -229,6 +233,7 @@ const configurePrismaMocks = () => {
         }
         return [...grouped.values()]
     })
+    ;(prisma.accountBalanceAdjustment.groupBy as any).mockResolvedValue([])
 }
 
 describe('Transactions API', () => {

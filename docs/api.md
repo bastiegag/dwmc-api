@@ -38,23 +38,25 @@ includes the same request ID in structured request logs.
 
 ## Endpoint Inventory
 
-| Method           | Path                       | Access        | Result                                        |
-| ---------------- | -------------------------- | ------------- | --------------------------------------------- |
-| GET              | `/health`                  | Public        | `{ data: { status: "ok" } }`.                 |
-| GET              | `/ready`                   | Public        | Database readiness or `503`.                  |
-| GET              | `/api/v1/auth/me`          | Authenticated | Supabase user and synchronized `UserProfile`. |
-| GET/POST         | `/api/v1/sections`         | Authenticated | Cursor-paginated list or create.              |
-| GET/PATCH/DELETE | `/api/v1/sections/:id`     | Authenticated | Read, update, or archive a section.           |
-| GET/POST         | `/api/v1/categories`       | Authenticated | Cursor-paginated list or create.              |
-| GET/PATCH/DELETE | `/api/v1/categories/:id`   | Authenticated | Read, update, or archive a category.          |
-| GET/POST         | `/api/v1/accounts`         | Authenticated | Account list or create.                       |
-| GET/PATCH/DELETE | `/api/v1/accounts/:id`     | Authenticated | Read, update, or archive an account.          |
-| GET/POST         | `/api/v1/transactions`     | Authenticated | Offset-paginated list or create.              |
-| GET/PATCH/DELETE | `/api/v1/transactions/:id` | Authenticated | Read, update, or archive a transaction.       |
-| GET              | `/api/v1/summary/monthly`  | Authenticated | Monthly summary and recent transactions.      |
-| GET/POST         | `/api/v1/budgets`          | Authenticated | Monthly budget list or create.                |
-| GET/PATCH/DELETE | `/api/v1/budgets/:id`      | Authenticated | Read, update, or archive a budget.            |
-| GET/PATCH        | `/api/v1/profile`          | Authenticated | Current user's profile; GET initializes it.   |
+| Method           | Path                                       | Access        | Result                                        |
+| ---------------- | ------------------------------------------ | ------------- | --------------------------------------------- |
+| GET              | `/health`                                  | Public        | `{ data: { status: "ok" } }`.                 |
+| GET              | `/ready`                                   | Public        | Database readiness or `503`.                  |
+| GET              | `/api/v1/auth/me`                          | Authenticated | Supabase user and synchronized `UserProfile`. |
+| GET/POST         | `/api/v1/sections`                         | Authenticated | Cursor-paginated list or create.              |
+| GET/PATCH/DELETE | `/api/v1/sections/:id`                     | Authenticated | Read, update, or archive a section.           |
+| GET/POST         | `/api/v1/categories`                       | Authenticated | Cursor-paginated list or create.              |
+| GET/PATCH/DELETE | `/api/v1/categories/:id`                   | Authenticated | Read, update, or archive a category.          |
+| GET/POST         | `/api/v1/accounts`                         | Authenticated | Account list or create.                       |
+| GET/PATCH/DELETE | `/api/v1/accounts/:id`                     | Authenticated | Read, update, or archive an account.          |
+| POST             | `/api/v1/accounts/:id/balance-adjustments` | Authenticated | Reconcile an account's actual balance.        |
+| GET              | `/api/v1/accounts/:id/balance-adjustments` | Authenticated | Offset-paginated reconciliation history.      |
+| GET/POST         | `/api/v1/transactions`                     | Authenticated | Offset-paginated list or create.              |
+| GET/PATCH/DELETE | `/api/v1/transactions/:id`                 | Authenticated | Read, update, or archive a transaction.       |
+| GET              | `/api/v1/summary/monthly`                  | Authenticated | Monthly summary and recent transactions.      |
+| GET/POST         | `/api/v1/budgets`                          | Authenticated | Monthly budget list or create.                |
+| GET/PATCH/DELETE | `/api/v1/budgets/:id`                      | Authenticated | Read, update, or archive a budget.            |
+| GET/PATCH        | `/api/v1/profile`                          | Authenticated | Current user's profile; GET initializes it.   |
 
 Request schemas are defined beside each route in `src/modules/*/*.schema.ts`.
 Business rules and resource filters are summarized in this document; the route,
@@ -66,6 +68,9 @@ details.
 Sections and categories use `cursor` and `limit` query parameters. The shared pagination schema defaults `limit` to `50` and bounds it from `1` to `100`.
 
 Transactions use `page` and `pageSize`, plus optional type, account/category relation IDs, date/month, search, and archive filters. A `month=YYYY-MM` filter is converted to the UTC month range. `startDate` and `endDate` are also supported by the transaction schema.
+
+Account balance adjustment history uses the same `page` and `pageSize` offset
+pagination contract.
 
 Budgets accept `month`, `categoryId`, and `includeArchived`. Summary accepts `month` and `recentLimit`; recent results are capped at `20` and default to `5`.
 
@@ -94,10 +99,21 @@ resource; clients cannot introduce cross-user references through payloads.
 ## Domain rules
 
 Accounts support `CHECKING`, `SAVINGS`, `CREDIT_CARD`, `CASH`, `INVESTMENT`,
-`LOAN`, and `OTHER`. Account names are unique per user. `startingBalance` is a
-baseline included once in the calculated balance; it does not create a
-transaction. `goal` is optional, positive, and valid only for savings
-accounts.
+`LOAN`, and `OTHER`. Account names are unique per user. `startingBalance` is a baseline included once in the calculated balance; it
+does not create a transaction. `goal` is optional, positive, and valid only for
+savings accounts. Current balances also include immutable account balance
+adjustments. Reconciliation requests use
+`POST /api/v1/accounts/:id/balance-adjustments` with `actualBalance` and an
+optional `note`. A non-zero correction returns `201` with
+`{ data: { adjustment, currentBalance, noOp: false } }`; a zero correction
+returns `200` with a null adjustment and `noOp: true`. Repeating a correction
+to the already reconciled balance is a successful no-op. The endpoint rejects
+archived or unowned accounts and never modifies `startingBalance` or creates a
+transaction. The history endpoint returns adjustments newest first in the
+standard `{ data, meta }` pagination envelope.
+
+For the calculation formula, migration history, and concurrency guarantees,
+see [Account Balance Calculation](account-balances.md).
 
 Transactions use one of `INCOME`, `EXPENSE`, or `TRANSFER`. Income and expense
 use one account and may use a category. Transfers use different

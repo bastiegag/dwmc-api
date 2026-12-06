@@ -12,6 +12,19 @@ import {
 
 type SuccessBody<T> = { data: T }
 type ErrorBody = { error: { code: string; message: string } }
+type BalanceAdjustmentResponse = SuccessBody<{
+    adjustment: {
+        id: string
+        accountId: string
+        amount: number
+        previousBalance: number
+        resultingBalance: number
+        note: string | null
+        createdAt: string
+    } | null
+    currentBalance: number
+    noOp: boolean
+}>
 
 vi.mock('../lib/supabase.js', () => ({
     supabase: {
@@ -24,6 +37,7 @@ vi.mock('../lib/supabase.js', () => ({
 vi.mock('../db/prisma.js', () => ({
     prisma: {
         $queryRaw: vi.fn(),
+        $transaction: vi.fn(),
         userProfile: {
             upsert: vi.fn(),
         },
@@ -35,6 +49,12 @@ vi.mock('../db/prisma.js', () => ({
         },
         transaction: {
             aggregate: vi.fn(),
+            groupBy: vi.fn(),
+        },
+        accountBalanceAdjustment: {
+            create: vi.fn(),
+            findMany: vi.fn(),
+            count: vi.fn(),
             groupBy: vi.fn(),
         },
     },
@@ -86,7 +106,17 @@ const TOKEN_USER_2 = TEST_AUTH_USER_2.token
 
 const profilesByAuthUserId = new Map<string, Profile>()
 let accounts: Account[] = []
+let balanceAdjustments: Array<{
+    id: string
+    accountId: string
+    amount: number
+    previousBalance: number
+    resultingBalance: number
+    note: string | null
+    createdAt: Date
+}> = []
 let accountCounter = 1
+let adjustmentCounter = 1
 let balanceSums: Record<string, number> = {}
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- Vitest/Prisma mock interop */
@@ -97,6 +127,8 @@ const configureSupabaseMock = () => {
 }
 
 const configurePrismaMocks = () => {
+    ;(prisma.$transaction as any).mockImplementation(async (operation: any) => operation(prisma))
+    ;(prisma.$queryRaw as any).mockResolvedValue([])
     ;(prisma.userProfile.upsert as any).mockImplementation(
         async ({ where, update, create }: any) => {
             const existing = profilesByAuthUserId.get(where.authUserId)
@@ -236,15 +268,69 @@ const configurePrismaMocks = () => {
             },
         ]
     })
+    ;(prisma.accountBalanceAdjustment.groupBy as any).mockImplementation(async ({ where }: any) => {
+        const accountIds: string[] = where.accountId.in
+        const totals = new Map<string, number>()
+        for (const adjustment of balanceAdjustments) {
+            if (!accountIds.includes(adjustment.accountId)) continue
+            totals.set(
+                adjustment.accountId,
+                (totals.get(adjustment.accountId) ?? 0) + adjustment.amount,
+            )
+        }
+        return [...totals].map(([accountId, amount]) => ({
+            accountId,
+            _sum: { amount },
+        }))
+    })
+    ;(prisma.accountBalanceAdjustment.create as any).mockImplementation(async ({ data }: any) => {
+        const adjustment = {
+            id: `adjustment-${adjustmentCounter++}`,
+            ...data,
+            createdAt: new Date(Date.now() + adjustmentCounter),
+        }
+        balanceAdjustments.push(adjustment)
+        return clone(adjustment)
+    })
+    ;(prisma.accountBalanceAdjustment.findMany as any).mockImplementation(
+        async ({ where, skip, take }: any) =>
+            clone(
+                balanceAdjustments
+                    .filter((adjustment) => adjustment.accountId === where.accountId)
+                    .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
+                    .slice(skip, skip + take),
+            ),
+    )
+    ;(prisma.accountBalanceAdjustment.count as any).mockImplementation(
+        async ({ where }: any) =>
+            balanceAdjustments.filter((adjustment) => adjustment.accountId === where.accountId)
+                .length,
+    )
 }
 /* eslint-enable @typescript-eslint/no-explicit-any */
+
+const createAccountForTest = async (startingBalance: number, token = TOKEN_USER_1) => {
+    const response = await app.request('/api/v1/accounts', {
+        method: 'POST',
+        headers: { ...authHeader(token), 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+            name: 'Reconciliation account',
+            startingBalance,
+            color: '#3b82f6',
+            icon: 'wallet',
+        }),
+    })
+    return (await response.json()) as SuccessBody<SerializedAccount>
+}
 
 describe('Accounts API', () => {
     beforeEach(() => {
         vi.clearAllMocks()
         profilesByAuthUserId.clear()
         accounts = []
+        balanceAdjustments = []
         accountCounter = 1
+        adjustmentCounter = 1
         balanceSums = {}
 
         configureSupabaseMock()
@@ -760,5 +846,168 @@ describe('Accounts API', () => {
 
             expect(res.status).toBe(422)
         }
+    })
+
+    it('reconciles an account with a signed correction without changing startingBalance', async () => {
+        const account = await createAccountForTest(1250)
+        const response = await app.request(
+            `/api/v1/accounts/${account.data.id}/balance-adjustments`,
+            {
+                method: 'POST',
+                headers: {
+                    ...authHeader(TOKEN_USER_1),
+                    'Content-Type': 'application/json',
+                },
+                body: JSON.stringify({ actualBalance: 1230, note: 'Bank statement' }),
+            },
+        )
+
+        expect(response.status).toBe(201)
+        expect(await response.json()).toMatchObject({
+            data: {
+                adjustment: {
+                    accountId: account.data.id,
+                    amount: -20,
+                    previousBalance: 1250,
+                    resultingBalance: 1230,
+                    note: 'Bank statement',
+                },
+                currentBalance: 1230,
+                noOp: false,
+            },
+        })
+        expect(balanceAdjustments).toHaveLength(1)
+
+        const accountResponse = await app.request(`/api/v1/accounts/${account.data.id}`, {
+            headers: authHeader(TOKEN_USER_1),
+        })
+        expect(
+            ((await accountResponse.json()) as SuccessBody<SerializedAccount>).data,
+        ).toMatchObject({
+            startingBalance: 1250,
+            currentBalance: 1230,
+        })
+    })
+
+    it('accepts negative balances and preserves exact decimal corrections', async () => {
+        const account = await createAccountForTest(-0.1)
+        const response = await app.request(
+            `/api/v1/accounts/${account.data.id}/balance-adjustments`,
+            {
+                method: 'POST',
+                headers: {
+                    ...authHeader(TOKEN_USER_1),
+                    'Content-Type': 'application/json',
+                },
+                body: JSON.stringify({ actualBalance: -0.35 }),
+            },
+        )
+
+        expect(response.status).toBe(201)
+        expect(((await response.json()) as BalanceAdjustmentResponse).data).toMatchObject({
+            adjustment: {
+                amount: -0.25,
+                previousBalance: -0.1,
+                resultingBalance: -0.35,
+                note: null,
+            },
+            currentBalance: -0.35,
+        })
+    })
+
+    it('treats a zero correction and repeated request as successful no-ops', async () => {
+        const account = await createAccountForTest(0)
+        const request = () =>
+            app.request(`/api/v1/accounts/${account.data.id}/balance-adjustments`, {
+                method: 'POST',
+                headers: {
+                    ...authHeader(TOKEN_USER_1),
+                    'Content-Type': 'application/json',
+                },
+                body: JSON.stringify({ actualBalance: 0 }),
+            })
+
+        const first = await request()
+        const retry = await request()
+        expect(first.status).toBe(200)
+        expect(retry.status).toBe(200)
+        expect(((await retry.json()) as BalanceAdjustmentResponse).data).toMatchObject({
+            adjustment: null,
+            currentBalance: 0,
+            noOp: true,
+        })
+        expect(balanceAdjustments).toHaveLength(0)
+    })
+
+    it('validates the calculated correction and rejects unauthorized or archived accounts', async () => {
+        const account = await createAccountForTest(9_999_999_999.99)
+        const tooLarge = await app.request(
+            `/api/v1/accounts/${account.data.id}/balance-adjustments`,
+            {
+                method: 'POST',
+                headers: {
+                    ...authHeader(TOKEN_USER_1),
+                    'Content-Type': 'application/json',
+                },
+                body: JSON.stringify({ actualBalance: -9_999_999_999.99 }),
+            },
+        )
+        expect(tooLarge.status).toBe(422)
+
+        const unauthorizedAccount = await createAccountForTest(10, TOKEN_USER_2)
+        const unauthorized = await app.request(
+            `/api/v1/accounts/${unauthorizedAccount.data.id}/balance-adjustments`,
+            {
+                method: 'POST',
+                headers: {
+                    ...authHeader(TOKEN_USER_1),
+                    'Content-Type': 'application/json',
+                },
+                body: JSON.stringify({ actualBalance: 0 }),
+            },
+        )
+        expect(unauthorized.status).toBe(404)
+
+        await app.request(`/api/v1/accounts/${account.data.id}`, {
+            method: 'DELETE',
+            headers: authHeader(TOKEN_USER_1),
+        })
+        const archived = await app.request(
+            `/api/v1/accounts/${account.data.id}/balance-adjustments`,
+            {
+                method: 'POST',
+                headers: {
+                    ...authHeader(TOKEN_USER_1),
+                    'Content-Type': 'application/json',
+                },
+                body: JSON.stringify({ actualBalance: 1 }),
+            },
+        )
+        expect(archived.status).toBe(422)
+        expect(balanceAdjustments).toHaveLength(0)
+    })
+
+    it('returns adjustment history in reverse chronology with offset pagination', async () => {
+        const account = await createAccountForTest(100)
+        for (const actualBalance of [110, 125, 120]) {
+            await app.request(`/api/v1/accounts/${account.data.id}/balance-adjustments`, {
+                method: 'POST',
+                headers: {
+                    ...authHeader(TOKEN_USER_1),
+                    'Content-Type': 'application/json',
+                },
+                body: JSON.stringify({ actualBalance }),
+            })
+        }
+
+        const response = await app.request(
+            `/api/v1/accounts/${account.data.id}/balance-adjustments?page=2&pageSize=2`,
+            { headers: authHeader(TOKEN_USER_1) },
+        )
+        expect(response.status).toBe(200)
+        expect(await response.json()).toMatchObject({
+            data: [{ resultingBalance: 110 }],
+            meta: { page: 2, pageSize: 2, total: 3, totalPages: 2 },
+        })
     })
 })

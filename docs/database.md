@@ -15,7 +15,8 @@ historical financial values.
 ## Models
 
 The schema contains `UserProfile`, `Section`, `Category`, `Account`,
-`Transaction`, and `Budget`. Relationships, indexes, constraints, archive
+`AccountBalanceAdjustment`, `Transaction`, and `Budget`. Relationships,
+indexes, constraints, archive
 behavior, and Decimal fields are authoritative in `prisma/schema.prisma`.
 
 ## Local Setup
@@ -53,8 +54,9 @@ places. Income, expenses, transfers, and budgets follow their type-specific
 positive or non-negative rules.
 
 Balances and monthly summaries use integer-cent arithmetic in services.
-`currentBalance` is calculated as starting balance plus income and incoming
-transfers, minus expenses and outgoing transfers. Budget spending includes only
+`currentBalance` includes starting balance, active income and incoming
+transfers, minus active expenses and outgoing transfers, plus immutable account
+balance adjustments. Budget spending includes only
 non-archived expenses in the selected UTC month. Decimal values are converted
 to JSON numbers only at the response boundary.
 
@@ -70,6 +72,18 @@ The migration is applied atomically by Prisma; take a database backup before
 deployment and validate the archived row count and account balances afterward.
 Restoring legacy rows requires a reviewed rollback because the active enum and
 starting-balance fold must be reversed together.
+
+`AccountBalanceAdjustment` stores an immutable signed correction, the balance
+before and after reconciliation, an optional note, and its creation time. Its
+account/time index supports aggregation and newest-first history. The
+`20261206110000_add_account_balance_adjustments` migration is additive to the
+current account/transaction data; it does not modify `startingBalance` or
+transaction records. A database trigger rejects updates and deletes to
+adjustment rows.
+
+See [Account Balance Calculation](account-balances.md) for the calculation,
+reconciliation behavior, and the balance-preservation review of the older
+ADJUSTMENT-removal migration.
 
 Before deployment, record the results of these checks:
 

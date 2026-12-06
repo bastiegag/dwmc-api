@@ -1,5 +1,7 @@
-import { Prisma, type AccountType } from '@prisma/client'
+import { Prisma, type AccountType, type PrismaClient } from '@prisma/client'
 import { prisma } from '../../db/prisma.js'
+
+type AccountQueryClient = PrismaClient | Prisma.TransactionClient
 
 export const findManyByUserProfileId = async (
     userProfileId: string,
@@ -15,8 +17,12 @@ export const findManyByUserProfileId = async (
     })
 }
 
-export const findByIdForUser = async (id: string, userProfileId: string) => {
-    return prisma.account.findFirst({
+export const findByIdForUser = async (
+    id: string,
+    userProfileId: string,
+    db: AccountQueryClient = prisma,
+) => {
+    return db.account.findFirst({
         where: { id, userProfileId },
     })
 }

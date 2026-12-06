@@ -72,7 +72,8 @@ closes its HTTP and Prisma resources on shutdown signals.
   section archives its child categories; archived records remain available only
   where the API explicitly supports historical references.
 - **Accounts:** user-owned financial locations with an optional starting balance
-  and positive savings goal. Current balances are calculated rather than stored.
+  and positive savings goal. Current balances are calculated rather than
+  stored; immutable balance adjustments reconcile them to a real-world amount.
 - **Transactions:** income, expense, and transfer movements. Transfers use
   distinct source and destination accounts. Account `startingBalance` remains
   the editable reconciliation baseline.
@@ -80,3 +81,6 @@ closes its HTTP and Prisma resources on shutdown signals.
   user, category, and month.
 - **Summary:** UTC-month activity totals and breakdowns, calculated from
   non-archived transactions.
+
+See [Account Balance Calculation](account-balances.md) for the balance
+formula, reconciliation concurrency, and transaction/reporting boundaries.

@@ -1,17 +1,25 @@
 import { fromCents, toCents } from '../../shared/money/decimal.js'
-import { findBalanceTotalsByAccountIds } from './account-balance.repository.js'
+import type { Prisma, PrismaClient } from '@prisma/client'
+import {
+    findBalanceAdjustmentTotalsByAccountIds,
+    findBalanceTotalsByAccountIds,
+} from './account-balance.repository.js'
+
+type BalanceQueryClient = PrismaClient | Prisma.TransactionClient
 
 /**
- * Calculate current account balances from one grouped transaction query.
+ * Calculate current account balances from grouped transaction and adjustment queries.
  */
 export const calculateAccountBalances = async (
     userProfileId: string,
     accounts: Array<{ id: string; startingBalance: number }>,
+    db?: BalanceQueryClient,
 ) => {
-    const totals = await findBalanceTotalsByAccountIds(
-        userProfileId,
-        accounts.map((account) => account.id),
-    )
+    const accountIds = accounts.map((account) => account.id)
+    const [totals, adjustmentTotals] = await Promise.all([
+        findBalanceTotalsByAccountIds(userProfileId, accountIds, db),
+        findBalanceAdjustmentTotalsByAccountIds(userProfileId, accountIds, db),
+    ])
     const balances = new Map<string, bigint>()
 
     const add = (accountId: string, amount: bigint) => {
@@ -26,6 +34,10 @@ export const calculateAccountBalances = async (
         if (total.type === 'TRANSFER' && total.fromAccountId) add(total.fromAccountId, -amount)
     }
 
+    for (const total of adjustmentTotals) {
+        add(total.accountId, toCents(total._sum.amount ?? 0))
+    }
+
     return new Map(
         accounts.map((account) => [
             account.id,
@@ -38,10 +50,13 @@ export const calculateAccountBalance = async (
     userProfileId: string,
     accountId: string,
     startingBalance: number,
+    db?: BalanceQueryClient,
 ) => {
-    const balances = await calculateAccountBalances(userProfileId, [
-        { id: accountId, startingBalance },
-    ])
+    const balances = await calculateAccountBalances(
+        userProfileId,
+        [{ id: accountId, startingBalance }],
+        db,
+    )
     return balances.get(accountId) ?? startingBalance
 }
 
