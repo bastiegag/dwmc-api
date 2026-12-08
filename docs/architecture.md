@@ -63,7 +63,8 @@ closes its HTTP and Prisma resources on shutdown signals.
 - `sections` and `categories`: user-owned classification.
 - `accounts`: account CRUD and computed balances.
 - `transactions`: income, expense, and transfer movements.
-- `budgets`: monthly category budgets.
+- `budget-sections`: user-owned monthly budget organization.
+- `budgets`: monthly category budgets and spending calculations.
 - `summary`: monthly totals and recent transactions.
 
 ## Domain responsibilities
@@ -77,8 +78,11 @@ closes its HTTP and Prisma resources on shutdown signals.
 - **Transactions:** income, expense, and transfer movements. Transfers use
   distinct source and destination accounts. Account `startingBalance` remains
   the editable reconciliation baseline.
-- **Budgets:** monthly spending targets for one category, with uniqueness by
-  user, category, and month.
+- **Budget sections and budgets:** budget sections are independent,
+  user-defined groups scoped to a user and month. Budgets associate one
+  category with one budget section, while category/month uniqueness remains
+  independent of that organizational grouping. Spending is calculated from
+  category and month, never from budget section.
 - **Summary:** UTC-month activity totals and breakdowns, calculated from
   non-archived transactions.
 

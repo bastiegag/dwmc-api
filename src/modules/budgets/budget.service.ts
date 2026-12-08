@@ -12,6 +12,7 @@ import {
     archiveForUser,
     findDuplicateByCategoryAndMonth,
     findExpenseTotalsByCategoryForMonth,
+    findBudgetSectionByIdForUser,
 } from './budget.repository.js'
 import { findByIdForUser as findCategoryByIdForUser } from '../categories/category.repository.js'
 import type { CreateBudgetInput, UpdateBudgetInput, GetBudgetsQueryInput } from './budget.schema.js'
@@ -32,6 +33,7 @@ type BudgetWithCategory = PrismaTypes.BudgetGetPayload<{
                 section: { select: { id: true; name: true; color: true } }
             }
         }
+        budgetSection: { select: { id: true; name: true; month: true } }
     }
 }>
 
@@ -48,6 +50,8 @@ const serializeBudgetRecord = (budget: BudgetWithCategory, spentCents = 0n, coun
     return {
         id: budget.id,
         month: budget.month,
+        budgetSectionId: budget.budgetSectionId,
+        budgetSection: budget.budgetSection,
         amount: fromCents(amountCents),
         spent: fromCents(spentCents),
         remaining: fromCents(remainingCents),
@@ -63,6 +67,14 @@ const serializeBudgetRecord = (budget: BudgetWithCategory, spentCents = 0n, coun
 
 const isUniqueConstraintError = (error: unknown) => {
     return error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002'
+}
+
+const isForeignKeyConstraintError = (error: unknown) => {
+    return (
+        (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2003') ||
+        (error instanceof Prisma.PrismaClientUnknownRequestError &&
+            error.message.includes('Budget_budgetSectionId_userProfileId_month_fkey'))
+    )
 }
 
 const toIso = (d: unknown) => {
@@ -124,6 +136,18 @@ export const createBudget = async (authUser: AuthUser, input: CreateBudgetInput)
         )
     }
 
+    const budgetSection = await findBudgetSectionByIdForUser(input.budgetSectionId, profile.id)
+    if (!budgetSection) {
+        throw new AppError('NOT_FOUND', 'Budget section not found', 404)
+    }
+    if (budgetSection.month !== input.month) {
+        throw new AppError(
+            'VALIDATION_ERROR',
+            'Budget section must belong to the same month as the budget.',
+            422,
+        )
+    }
+
     const dup = await findDuplicateByCategoryAndMonth(profile.id, input.categoryId, input.month)
     if (dup)
         throw new AppError('CONFLICT', 'A budget already exists for this category and month.', 409)
@@ -132,6 +156,7 @@ export const createBudget = async (authUser: AuthUser, input: CreateBudgetInput)
     try {
         created = await createForUser(profile.id, {
             categoryId: input.categoryId,
+            budgetSectionId: input.budgetSectionId,
             month: input.month,
             amount: input.amount,
         } as PrismaTypes.BudgetUncheckedCreateInput)
@@ -140,6 +165,13 @@ export const createBudget = async (authUser: AuthUser, input: CreateBudgetInput)
             throw new AppError(
                 'CONFLICT',
                 'A budget already exists for this category and month.',
+                409,
+            )
+        }
+        if (isForeignKeyConstraintError(error)) {
+            throw new AppError(
+                'CONFLICT',
+                'A referenced budget resource is no longer available.',
                 409,
             )
         }
@@ -185,8 +217,6 @@ export const updateBudget = async (authUser: AuthUser, id: string, input: Update
     if (!existing) throw new AppError('NOT_FOUND', 'Budget not found', 404)
 
     const newCategoryId = input.categoryId ?? existing.categoryId
-    const newMonth = input.month ?? existing.month
-
     if (input.categoryId) {
         const cat = await findCategoryByIdForUser(input.categoryId, profile.id)
         if (!cat) throw new AppError('NOT_FOUND', 'Category not found', 404)
@@ -199,8 +229,27 @@ export const updateBudget = async (authUser: AuthUser, id: string, input: Update
         }
     }
 
-    if (newCategoryId !== existing.categoryId || newMonth !== existing.month) {
-        const dup = await findDuplicateByCategoryAndMonth(profile.id, newCategoryId, newMonth, id)
+    if (input.budgetSectionId) {
+        const budgetSection = await findBudgetSectionByIdForUser(input.budgetSectionId, profile.id)
+        if (!budgetSection) {
+            throw new AppError('NOT_FOUND', 'Budget section not found', 404)
+        }
+        if (budgetSection.month !== existing.month) {
+            throw new AppError(
+                'VALIDATION_ERROR',
+                'Budget section must belong to the same month as the budget.',
+                422,
+            )
+        }
+    }
+
+    if (newCategoryId !== existing.categoryId) {
+        const dup = await findDuplicateByCategoryAndMonth(
+            profile.id,
+            newCategoryId,
+            existing.month,
+            id,
+        )
         if (dup)
             throw new AppError(
                 'CONFLICT',
@@ -217,6 +266,13 @@ export const updateBudget = async (authUser: AuthUser, id: string, input: Update
             throw new AppError(
                 'CONFLICT',
                 'A budget already exists for this category and month.',
+                409,
+            )
+        }
+        if (isForeignKeyConstraintError(error)) {
+            throw new AppError(
+                'CONFLICT',
+                'A referenced budget resource is no longer available.',
                 409,
             )
         }

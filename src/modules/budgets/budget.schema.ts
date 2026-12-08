@@ -16,6 +16,7 @@ const queryBooleanSchema = z
 
 export const createBudgetSchema = z.object({
     categoryId: z.string().min(1),
+    budgetSectionId: z.string().min(1),
     month: monthSchema,
     amount: monetaryNumberSchema.refine(
         (value) => value >= 0,
@@ -23,14 +24,16 @@ export const createBudgetSchema = z.object({
     ),
 })
 
-export const updateBudgetSchema = z.object({
-    categoryId: z.string().min(1).optional(),
-    month: monthSchema.optional(),
-    amount: monetaryNumberSchema
-        .refine((value) => value >= 0, 'Number must be greater than or equal to 0')
-        .optional(),
-    isArchived: z.boolean().optional(),
-})
+export const updateBudgetSchema = z
+    .object({
+        categoryId: z.string().min(1).optional(),
+        budgetSectionId: z.string().min(1).optional(),
+        amount: monetaryNumberSchema
+            .refine((value) => value >= 0, 'Number must be greater than or equal to 0')
+            .optional(),
+        isArchived: z.boolean().optional(),
+    })
+    .strict()
 
 export const budgetParamsSchema = z.object({ id: z.string().min(1) })
 

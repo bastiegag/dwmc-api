@@ -25,6 +25,7 @@ model UserProfile {
   accounts   Account[]
   transactions Transaction[]
   budgets     Budget[]
+  budgetSections BudgetSection[]
   createdAt  DateTime @default(now())
   updatedAt  DateTime @updatedAt
 }
@@ -166,6 +167,8 @@ model Budget {
   category      Category    @relation(fields: [categoryId], references: [id], onDelete: Cascade)
 
   month         String
+  budgetSectionId String
+  budgetSection   BudgetSection @relation(fields: [budgetSectionId, userProfileId, month], references: [id, userProfileId, month], onDelete: Restrict)
   amount        Decimal     @db.Decimal(12, 2)
 
   isArchived    Boolean     @default(false)
@@ -176,5 +179,21 @@ model Budget {
   @@index([userProfileId])
   @@index([categoryId])
   @@index([month])
+  @@index([budgetSectionId])
   @@unique([userProfileId, categoryId, month])
+}
+
+model BudgetSection {
+  id            String      @id @default(cuid())
+  userProfileId String
+  userProfile   UserProfile @relation(fields: [userProfileId], references: [id], onDelete: Cascade)
+  name          String
+  month         String
+  budgets       Budget[]
+  createdAt     DateTime    @default(now())
+  updatedAt     DateTime    @updatedAt
+
+  @@unique([userProfileId, month, name])
+  @@unique([id, userProfileId, month])
+  @@index([userProfileId, month])
 }

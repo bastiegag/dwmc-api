@@ -54,6 +54,8 @@ includes the same request ID in structured request logs.
 | GET/POST         | `/api/v1/transactions`                     | Authenticated | Offset-paginated list or create.              |
 | GET/PATCH/DELETE | `/api/v1/transactions/:id`                 | Authenticated | Read, update, or archive a transaction.       |
 | GET              | `/api/v1/summary/monthly`                  | Authenticated | Monthly summary and recent transactions.      |
+| GET/POST         | `/api/v1/budget-sections`                  | Authenticated | Month-scoped budget section list or create.   |
+| PATCH/DELETE     | `/api/v1/budget-sections/:id`              | Authenticated | Rename or delete an empty budget section.     |
 | GET/POST         | `/api/v1/budgets`                          | Authenticated | Monthly budget list or create.                |
 | GET/PATCH/DELETE | `/api/v1/budgets/:id`                      | Authenticated | Read, update, or archive a budget.            |
 | GET/PATCH        | `/api/v1/profile`                          | Authenticated | Current user's profile; GET initializes it.   |
@@ -66,6 +68,9 @@ details.
 ## Query and Pagination
 
 Sections and categories use `cursor` and `limit` query parameters. The shared pagination schema defaults `limit` to `50` and bounds it from `1` to `100`.
+
+Budget sections require `month=YYYY-MM` and use the same `cursor` and `limit`
+pagination contract.
 
 Transactions use `page` and `pageSize`, plus optional type, account/category relation IDs, date/month, search, and archive filters. A `month=YYYY-MM` filter is converted to the UTC month range. `startDate` and `endDate` are also supported by the transaction schema.
 
@@ -93,8 +98,9 @@ balances, summaries, and budget expense totals.
 
 Authenticated resource queries are scoped by the local `UserProfile.id`
 resolved from the verified Supabase user. Services validate ownership of every
-referenced account, category, and section before creating or updating a
-resource; clients cannot introduce cross-user references through payloads.
+referenced account, category, category section, and budget section before
+creating or updating a resource; clients cannot introduce cross-user references
+through payloads.
 
 ## Domain rules
 
@@ -125,10 +131,30 @@ Sections and categories form a user-owned two-level hierarchy. A category's
 section must belong to the same user. Archived sections cannot receive new
 categories; archiving a section archives its child categories atomically.
 
-Budgets are monthly category targets. The category must belong to the current
-user, the month must be a valid `YYYY-MM` calendar month, and archived
-categories cannot receive new budgets. Spending counts only non-archived
-expense transactions for the same user and category in the UTC month range.
+Budget sections are independent, user-defined groups scoped to one
+`YYYY-MM` month. `POST /api/v1/budget-sections` accepts `{ "name", "month" }`;
+`PATCH /api/v1/budget-sections/:id` accepts `{ "name" }`. Names are unique per
+user and month. `DELETE /api/v1/budget-sections/:id` permanently deletes only
+empty sections and returns `409` when any budget (including an archived budget)
+references the section. The list returns `{ data, nextCursor }`; create returns
+`201` with `{ data: { id, userProfileId, name, month, createdAt, updatedAt } }`.
+Rename and delete return the section in the standard `{ data }` envelope.
+An unowned section is reported as `404`; duplicate names and attempts to delete
+a non-empty section return `409`.
+
+Budgets are monthly category targets assigned to a budget section.
+`POST /api/v1/budgets` requires `categoryId`, `budgetSectionId`, `month`, and
+`amount`; the category and budget section must belong to the current user, and
+the budget section month must match the budget month. The category may come
+from any original category section. A category can still be budgeted only once
+per user and month. `PATCH /api/v1/budgets/:id` can move a budget by changing
+`budgetSectionId`, but cannot change its month; including `month` in a patch is
+a validation error (`422`). Responses include
+`budgetSectionId` and `{ id, name, month }` budget section metadata alongside
+the original category and its category-section metadata. Archived categories
+cannot receive new budgets. Spending counts only non-archived expense
+transactions for the same user and category in the UTC month range, regardless
+of budget section.
 
 The monthly summary uses an inclusive UTC month start and exclusive next-month
 boundary. Its account breakdown represents activity during that month, not

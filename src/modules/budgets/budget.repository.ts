@@ -1,6 +1,21 @@
 import { Prisma } from '@prisma/client'
 import { prisma } from '../../db/prisma.js'
 
+const budgetInclude = {
+    category: {
+        select: {
+            id: true,
+            name: true,
+            icon: true,
+            sectionId: true,
+            section: { select: { id: true, name: true, color: true } },
+        },
+    },
+    budgetSection: {
+        select: { id: true, name: true, month: true },
+    },
+} satisfies Prisma.BudgetInclude
+
 export const findManyByUserProfileId = async (
     userProfileId: string,
     options: { month: string; categoryId?: string; includeArchived?: boolean },
@@ -12,18 +27,8 @@ export const findManyByUserProfileId = async (
             ...(options.includeArchived ? {} : { isArchived: false }),
             ...(options.categoryId ? { categoryId: options.categoryId } : {}),
         },
-        include: {
-            category: {
-                select: {
-                    id: true,
-                    name: true,
-                    icon: true,
-                    sectionId: true,
-                    section: { select: { id: true, name: true, color: true } },
-                },
-            },
-        },
-        orderBy: [{ category: { section: { name: 'asc' } } }, { category: { name: 'asc' } }],
+        include: budgetInclude,
+        orderBy: [{ budgetSection: { name: 'asc' } }, { category: { name: 'asc' } }],
     })
 
     return items
@@ -32,17 +37,7 @@ export const findManyByUserProfileId = async (
 export const findByIdForUser = async (id: string, userProfileId: string) => {
     return prisma.budget.findFirst({
         where: { id, userProfileId },
-        include: {
-            category: {
-                select: {
-                    id: true,
-                    name: true,
-                    icon: true,
-                    sectionId: true,
-                    section: { select: { id: true, name: true, color: true } },
-                },
-            },
-        },
+        include: budgetInclude,
     })
 }
 
@@ -52,17 +47,7 @@ export const createForUser = async (
 ) => {
     return prisma.budget.create({
         data: { ...data, userProfileId },
-        include: {
-            category: {
-                select: {
-                    id: true,
-                    name: true,
-                    icon: true,
-                    sectionId: true,
-                    section: { select: { id: true, name: true, color: true } },
-                },
-            },
-        },
+        include: budgetInclude,
     })
 }
 
@@ -75,17 +60,7 @@ export const updateForUser = async (
         return await prisma.budget.update({
             where: { id, userProfileId },
             data,
-            include: {
-                category: {
-                    select: {
-                        id: true,
-                        name: true,
-                        icon: true,
-                        sectionId: true,
-                        section: { select: { id: true, name: true, color: true } },
-                    },
-                },
-            },
+            include: budgetInclude,
         })
     } catch (e) {
         if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2025') {
@@ -100,17 +75,7 @@ export const archiveForUser = async (id: string, userProfileId: string) => {
         return await prisma.budget.update({
             where: { id, userProfileId },
             data: { isArchived: true },
-            include: {
-                category: {
-                    select: {
-                        id: true,
-                        name: true,
-                        icon: true,
-                        sectionId: true,
-                        section: { select: { id: true, name: true, color: true } },
-                    },
-                },
-            },
+            include: budgetInclude,
         })
     } catch (e) {
         if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2025') {
@@ -134,6 +99,12 @@ export const findDuplicateByCategoryAndMonth = async (
     if (!found) return null
     if (excludeId && found.id === excludeId) return null
     return found
+}
+
+export const findBudgetSectionByIdForUser = async (id: string, userProfileId: string) => {
+    return prisma.budgetSection.findFirst({
+        where: { id, userProfileId },
+    })
 }
 
 export const findExpenseTotalsByCategoryForMonth = async (

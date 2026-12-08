@@ -15,7 +15,7 @@ historical financial values.
 ## Models
 
 The schema contains `UserProfile`, `Section`, `Category`, `Account`,
-`AccountBalanceAdjustment`, `Transaction`, and `Budget`. Relationships,
+`AccountBalanceAdjustment`, `Transaction`, `BudgetSection`, and `Budget`. Relationships,
 indexes, constraints, archive
 behavior, and Decimal fields are authoritative in `prisma/schema.prisma`.
 
@@ -84,6 +84,21 @@ adjustment rows.
 See [Account Balance Calculation](account-balances.md) for the calculation,
 reconciliation behavior, and the balance-preservation review of the older
 ADJUSTMENT-removal migration.
+
+`BudgetSection` is an independent user-owned group for a single budget month; it
+does not reference the category `Section` model. A composite foreign key from
+`Budget` to `(BudgetSection.id, userProfileId, month)` enforces matching
+ownership and month in the database, and restricts deleting sections with
+budgets. The existing unique constraint on
+`Budget(userProfileId, categoryId, month)` remains unchanged.
+
+The additive `20261207120000_add_independent_budget_sections` migration creates
+initial budget sections for each existing user, month, and original category
+section, then assigns all matching budgets—including archived budgets—before
+making `Budget.budgetSectionId` required. It does not update budget IDs,
+categories, months, amounts, timestamps, transactions, or category sections.
+New budget sections remain independent when the original category section is
+later renamed or archived.
 
 Before deployment, record the results of these checks:
 

@@ -8,7 +8,13 @@ import {
     getAccountBalanceAdjustmentHistory,
     reconcileAccountBalance,
 } from '../modules/accounts/account-balance-adjustment.service.js'
-import { createBudget, listBudgets } from '../modules/budgets/budget.service.js'
+import { createBudget, listBudgets, updateBudget } from '../modules/budgets/budget.service.js'
+import {
+    createBudgetSection,
+    deleteBudgetSection,
+    listBudgetSections,
+    updateBudgetSection,
+} from '../modules/budget-sections/budget-section.service.js'
 import { createCategory } from '../modules/categories/category.service.js'
 import { createSection } from '../modules/sections/section.service.js'
 import {
@@ -31,6 +37,7 @@ const clearDatabase = async () => {
     await prisma.$transaction([
         prisma.transaction.deleteMany(),
         prisma.budget.deleteMany(),
+        prisma.budgetSection.deleteMany(),
         prisma.category.deleteMany(),
         prisma.section.deleteMany(),
         prisma.account.deleteMany(),
@@ -171,7 +178,16 @@ describe('PostgreSQL persistence and domain integration', () => {
             color: '#000000',
             icon: 'wallet',
         })
-        await createBudget(userOne, { categoryId: category.id, month: '2026-11', amount: 100.1 })
+        const budgetSection = await createBudgetSection(userOne, {
+            name: 'November plan',
+            month: '2026-11',
+        })
+        await createBudget(userOne, {
+            categoryId: category.id,
+            budgetSectionId: budgetSection.id,
+            month: '2026-11',
+            amount: 100.1,
+        })
         await createTransaction(userOne, {
             type: 'EXPENSE',
             amount: 10.1,
@@ -189,6 +205,280 @@ describe('PostgreSQL persistence and domain integration', () => {
             remaining: 90,
             transactionCount: 1,
         })
+    })
+
+    it('keeps budget sections independent and preserves calculations when moving budgets', async () => {
+        const foodSection = await createSection(userOne, {
+            name: 'Food',
+            color: '#000000',
+        })
+        const transportSection = await createSection(userOne, {
+            name: 'Transport',
+            color: '#ffffff',
+        })
+        const groceries = await createCategory(userOne, {
+            name: 'Groceries',
+            icon: 'cart',
+            sectionId: foodSection.id,
+        })
+        const transit = await createCategory(userOne, {
+            name: 'Transit',
+            icon: 'bus',
+            sectionId: transportSection.id,
+        })
+        const account = await createAccount(userOne, {
+            name: 'Planning account',
+            color: '#000000',
+            icon: 'wallet',
+        })
+        const planA = await createBudgetSection(userOne, {
+            name: 'Essentials',
+            month: '2026-11',
+        })
+        const planB = await createBudgetSection(userOne, {
+            name: 'Flexible',
+            month: '2026-11',
+        })
+        const emptyPlan = await createBudgetSection(userOne, {
+            name: 'Empty',
+            month: '2026-11',
+        })
+        const otherUserPlan = await createBudgetSection(userTwo, {
+            name: 'Private',
+            month: '2026-11',
+        })
+
+        expect(
+            (await listBudgetSections(userOne, { month: '2026-11', limit: 50 })).items.map(
+                ({ name }) => name,
+            ),
+        ).toEqual(['Empty', 'Essentials', 'Flexible'])
+
+        await updateBudgetSection(userOne, planA.id, { name: 'Core' })
+        await createTransaction(userOne, {
+            type: 'EXPENSE',
+            amount: 12.35,
+            date: '2026-11-12',
+            accountId: account.id,
+            categoryId: groceries.id,
+            merchant: null,
+            note: null,
+        })
+        const groceriesBudget = await createBudget(userOne, {
+            categoryId: groceries.id,
+            budgetSectionId: planA.id,
+            month: '2026-11',
+            amount: 100,
+        })
+        expect(groceriesBudget).toMatchObject({
+            budgetSectionId: planA.id,
+            budgetSection: { id: planA.id, name: 'Core', month: '2026-11' },
+            category: { section: { id: foodSection.id, name: 'Food' } },
+            spent: 12.35,
+            remaining: 87.65,
+            transactionCount: 1,
+        })
+
+        await expect(deleteBudgetSection(userOne, planA.id)).rejects.toMatchObject({
+            statusCode: 409,
+        } satisfies Partial<AppError>)
+
+        const moved = await updateBudget(userOne, groceriesBudget.id, {
+            budgetSectionId: planB.id,
+        })
+        expect(moved).toMatchObject({
+            id: groceriesBudget.id,
+            budgetSectionId: planB.id,
+            budgetSection: { id: planB.id, name: 'Flexible' },
+            amount: 100,
+            spent: 12.35,
+            remaining: 87.65,
+            transactionCount: 1,
+            category: { section: { id: foodSection.id, name: 'Food' } },
+        })
+
+        await createBudget(userOne, {
+            categoryId: transit.id,
+            budgetSectionId: planB.id,
+            month: '2026-11',
+            amount: 25,
+        })
+        await expect(
+            createBudget(userOne, {
+                categoryId: groceries.id,
+                budgetSectionId: planB.id,
+                month: '2026-11',
+                amount: 200,
+            }),
+        ).rejects.toMatchObject({ statusCode: 409 } satisfies Partial<AppError>)
+
+        await expect(
+            createBudget(userOne, {
+                categoryId: transit.id,
+                budgetSectionId: otherUserPlan.id,
+                month: '2026-11',
+                amount: 25,
+            }),
+        ).rejects.toMatchObject({ statusCode: 404 } satisfies Partial<AppError>)
+        await expect(
+            createBudget(userOne, {
+                categoryId: transit.id,
+                budgetSectionId: emptyPlan.id,
+                month: '2026-12',
+                amount: 25,
+            }),
+        ).rejects.toMatchObject({ statusCode: 422 } satisfies Partial<AppError>)
+
+        const deleted = await deleteBudgetSection(userOne, emptyPlan.id)
+        expect(deleted).toMatchObject({ id: emptyPlan.id, name: 'Empty' })
+    })
+
+    it('serializes concurrent budget creation and empty-section deletion with database constraints', async () => {
+        const duplicateSectionResults = await Promise.allSettled([
+            createBudgetSection(userOne, { name: 'Concurrent name', month: '2026-11' }),
+            createBudgetSection(userOne, { name: 'Concurrent name', month: '2026-11' }),
+        ])
+        expect(duplicateSectionResults.filter(({ status }) => status === 'fulfilled')).toHaveLength(
+            1,
+        )
+        expect(
+            duplicateSectionResults
+                .filter((result): result is PromiseRejectedResult => result.status === 'rejected')
+                .map(({ reason }) => reason),
+        ).toEqual([expect.objectContaining({ statusCode: 409 })])
+
+        const categorySection = await createSection(userOne, {
+            name: 'Concurrent categories',
+            color: '#000000',
+        })
+        const category = await createCategory(userOne, {
+            name: 'Shared category',
+            icon: 'tag',
+            sectionId: categorySection.id,
+        })
+        const planA = await createBudgetSection(userOne, {
+            name: 'Concurrent A',
+            month: '2026-11',
+        })
+        const planB = await createBudgetSection(userOne, {
+            name: 'Concurrent B',
+            month: '2026-11',
+        })
+
+        const createResults = await Promise.allSettled([
+            createBudget(userOne, {
+                categoryId: category.id,
+                budgetSectionId: planA.id,
+                month: '2026-11',
+                amount: 50,
+            }),
+            createBudget(userOne, {
+                categoryId: category.id,
+                budgetSectionId: planB.id,
+                month: '2026-11',
+                amount: 75,
+            }),
+        ])
+        expect(createResults.filter(({ status }) => status === 'fulfilled')).toHaveLength(1)
+        expect(createResults.filter(({ status }) => status === 'rejected')).toHaveLength(1)
+        expect(
+            await prisma.budget.count({
+                where: { userProfile: { authUserId: userOne.id }, categoryId: category.id },
+            }),
+        ).toBe(1)
+
+        const removablePlan = await createBudgetSection(userOne, {
+            name: 'Concurrent removal',
+            month: '2026-12',
+        })
+        const [creation, deletion] = await Promise.allSettled([
+            createBudget(userOne, {
+                categoryId: category.id,
+                budgetSectionId: removablePlan.id,
+                month: '2026-12',
+                amount: 20,
+            }),
+            deleteBudgetSection(userOne, removablePlan.id),
+        ])
+        if (creation.status === 'rejected') {
+            expect(creation.reason).toMatchObject({ statusCode: 409 })
+        }
+        if (deletion.status === 'rejected') {
+            expect(deletion.reason).toMatchObject({ statusCode: 409 })
+        }
+        const persistedBudget = await prisma.budget.findFirst({
+            where: {
+                userProfile: { authUserId: userOne.id },
+                categoryId: category.id,
+                month: '2026-12',
+            },
+        })
+        const persistedPlan = await prisma.budgetSection.findUnique({
+            where: { id: removablePlan.id },
+        })
+        expect(creation.status === 'fulfilled' && deletion.status === 'fulfilled').toBe(false)
+        expect(persistedBudget === null || persistedPlan !== null).toBe(true)
+    })
+
+    it('enforces budget-section ownership, month, and delete restrictions in PostgreSQL', async () => {
+        const categorySection = await createSection(userOne, {
+            name: 'Constraint categories',
+            color: '#000000',
+        })
+        const category = await createCategory(userOne, {
+            name: 'Constraint category',
+            icon: 'tag',
+            sectionId: categorySection.id,
+        })
+        const ownedPlan = await createBudgetSection(userOne, {
+            name: 'Constraint plan',
+            month: '2026-11',
+        })
+        const foreignPlan = await createBudgetSection(userTwo, {
+            name: 'Foreign plan',
+            month: '2026-11',
+        })
+        const otherMonthPlan = await createBudgetSection(userOne, {
+            name: 'Other month plan',
+            month: '2026-12',
+        })
+        const profile = await prisma.userProfile.findUniqueOrThrow({
+            where: { authUserId: userOne.id },
+        })
+
+        await expect(
+            prisma.budget.create({
+                data: {
+                    userProfileId: profile.id,
+                    categoryId: category.id,
+                    budgetSectionId: foreignPlan.id,
+                    month: '2026-11',
+                    amount: 10,
+                },
+            }),
+        ).rejects.toMatchObject({ code: 'P2003' })
+        await expect(
+            prisma.budget.create({
+                data: {
+                    userProfileId: profile.id,
+                    categoryId: category.id,
+                    budgetSectionId: otherMonthPlan.id,
+                    month: '2026-11',
+                    amount: 10,
+                },
+            }),
+        ).rejects.toMatchObject({ code: 'P2003' })
+
+        const budget = await createBudget(userOne, {
+            categoryId: category.id,
+            budgetSectionId: ownedPlan.id,
+            month: '2026-11',
+            amount: 10,
+        })
+        await expect(prisma.budgetSection.delete({ where: { id: ownedPlan.id } })).rejects.toThrow(
+            'Budget_budgetSectionId_userProfileId_month_fkey',
+        )
+        expect(await prisma.budget.findUnique({ where: { id: budget.id } })).not.toBeNull()
     })
 
     it('reconciles consecutive signed cent-precise differences without changing the baseline', async () => {
@@ -257,7 +547,16 @@ describe('PostgreSQL persistence and domain integration', () => {
             color: '#000000',
             icon: 'wallet',
         })
-        await createBudget(userOne, { categoryId: category.id, month: '2026-11', amount: 50 })
+        const budgetSection = await createBudgetSection(userOne, {
+            name: 'November plan',
+            month: '2026-11',
+        })
+        await createBudget(userOne, {
+            categoryId: category.id,
+            budgetSectionId: budgetSection.id,
+            month: '2026-11',
+            amount: 50,
+        })
         await reconcileAccountBalance(userOne, account.id, { actualBalance: 150 })
 
         expect((await getAccountById(userOne, account.id)).currentBalance).toBe(150)
