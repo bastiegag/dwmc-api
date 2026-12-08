@@ -15,7 +15,7 @@ historical financial values.
 ## Models
 
 The schema contains `UserProfile`, `Section`, `Category`, `Account`,
-`AccountBalanceAdjustment`, `Transaction`, `BudgetSection`, and `Budget`. Relationships,
+`Transaction`, `BudgetSection`, and `Budget`. Relationships,
 indexes, constraints, archive
 behavior, and Decimal fields are authoritative in `prisma/schema.prisma`.
 
@@ -53,37 +53,37 @@ finite, within the `Decimal(12,2)` range, and have no more than two decimal
 places. Income, expenses, transfers, and budgets follow their type-specific
 positive or non-negative rules.
 
-Balances and monthly summaries use integer-cent arithmetic in services.
-`currentBalance` includes starting balance, active income and incoming
-transfers, minus active expenses and outgoing transfers, plus immutable account
-balance adjustments. Budget spending includes only
+`Account.currentBalance` is stored as `Decimal(12,2)` and can be overwritten
+directly by the user. Transaction creation, edits, transfers, archiving, and
+restoration update the affected account balances with atomic Decimal
+increments/decrements in the same Prisma transaction. Archived transactions
+have no balance effect. Manual balance updates do not alter transaction
+records, monthly summaries, or budget spending. Budget spending includes only
 non-archived expenses in the selected UTC month. Decimal values are converted
 to JSON numbers only at the response boundary.
 
-The `20261206091000_remove_adjustment_transactions` migration preserves any
-legacy adjustment rows in `_TransactionAdjustmentArchive`. It folds the exact
-sum of non-archived adjustments into each associated account's
-`startingBalance`, including archived accounts, then removes the rows from the
-active transaction model and replaces the enum with `INCOME`, `EXPENSE`, and
-`TRANSFER`. Archived adjustments never affected calculated balances and are
-archived for audit only. The migration aborts if an active adjustment has no
-associated account, because its financial effect cannot be preserved safely.
-The migration is applied atomically by Prisma; take a database backup before
-deployment and validate the archived row count and account balances afterward.
-Restoring legacy rows requires a reviewed rollback because the active enum and
-starting-balance fold must be reversed together.
+The `20261206091000_remove_adjustment_transactions` migration folded active
+legacy adjustment transactions into `Account.startingBalance` and removed
+them from the active transaction model. Archived legacy adjustments did not
+affect balances. The temporary `_TransactionAdjustmentArchive` was dropped by
+the subsequent `20261206174233_balance` migration. The intervening
+`20261206110000_add_account_balance_adjustments` migration introduced
+independent signed account corrections.
 
-`AccountBalanceAdjustment` stores an immutable signed correction, the balance
-before and after reconciliation, an optional note, and its creation time. Its
-account/time index supports aggregation and newest-first history. The
-`20261206110000_add_account_balance_adjustments` migration is additive to the
-current account/transaction data; it does not modify `startingBalance` or
-transaction records. A database trigger rejects updates and deletes to
-adjustment rows.
+The `20261208034100_store_current_account_balance` migration adds
+`Account.currentBalance` and backfills each account, including archived
+accounts, from its starting balance, active income/expense/transfer effects,
+and all existing account balance adjustments. It drops the old balance/type
+columns and adjustment records only after the backfill succeeds. The update
+uses PostgreSQL Decimal arithmetic inside an explicit transaction; a value
+that cannot fit `Decimal(12,2)` aborts the migration before source data is
+removed. Account IDs, goals, active and archived income/expense/transfer
+records, and budgets remain unchanged. Do not reset the database; take a
+backup and run the dedicated migration-preservation integration test before
+deployment.
 
-See [Account Balance Calculation](account-balances.md) for the calculation,
-reconciliation behavior, and the balance-preservation review of the older
-ADJUSTMENT-removal migration.
+See [Account Balance Management](account-balances.md) for transaction
+synchronization and the preserved calculation rules.
 
 `BudgetSection` is an independent user-owned group for a single budget month; it
 does not reference the category `Section` model. A composite foreign key from

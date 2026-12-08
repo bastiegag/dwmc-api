@@ -1,17 +1,16 @@
-import { Prisma, type AccountType, type PrismaClient } from '@prisma/client'
+import { Prisma, type PrismaClient } from '@prisma/client'
 import { prisma } from '../../db/prisma.js'
 
 type AccountQueryClient = PrismaClient | Prisma.TransactionClient
 
 export const findManyByUserProfileId = async (
     userProfileId: string,
-    options: { includeArchived: boolean; type?: AccountType },
+    options: { includeArchived: boolean },
 ) => {
     return prisma.account.findMany({
         where: {
             userProfileId,
             ...(options.includeArchived ? {} : { isArchived: false }),
-            ...(options.type ? { type: options.type } : {}),
         },
         orderBy: { name: 'asc' },
     })
@@ -31,8 +30,7 @@ export const createForUser = async (
     userProfileId: string,
     data: {
         name: string
-        type: AccountType
-        startingBalance: number
+        currentBalance: number
         goal: number | null
         color: string
         icon: string
@@ -42,11 +40,25 @@ export const createForUser = async (
         data: {
             userProfileId,
             name: data.name,
-            type: data.type,
-            startingBalance: data.startingBalance,
+            currentBalance: data.currentBalance,
             goal: data.goal,
             color: data.color,
             icon: data.icon,
+        },
+    })
+}
+
+export const updateBalanceByCents = async (
+    id: string,
+    userProfileId: string,
+    cents: bigint,
+    db: AccountQueryClient = prisma,
+) => {
+    const amount = new Prisma.Decimal((cents < 0n ? -cents : cents).toString()).div(100)
+    return db.account.update({
+        where: { id, userProfileId },
+        data: {
+            currentBalance: cents < 0n ? { decrement: amount } : { increment: amount },
         },
     })
 }

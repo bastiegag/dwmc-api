@@ -53,15 +53,16 @@ that same profile.
 
 ## Money and Lifecycle
 
-Persisted monetary values use Prisma Decimal. Derived balances and summaries are
-calculated in services and serialized at the response boundary. The server
-closes its HTTP and Prisma resources on shutdown signals.
+Persisted monetary values use Prisma Decimal. Account balances are stored
+directly on `Account`; transaction movements update them atomically, while
+account responses serialize Decimal values at the boundary. The server closes
+its HTTP and Prisma resources on shutdown signals.
 
 ## Current Modules
 
 - `auth`: token middleware, profile synchronization, and `/auth/me`.
 - `sections` and `categories`: user-owned classification.
-- `accounts`: account CRUD and computed balances.
+- `accounts`: account CRUD and stored balances.
 - `transactions`: income, expense, and transfer movements.
 - `budget-sections`: user-owned monthly budget organization.
 - `budgets`: monthly category budgets and spending calculations.
@@ -72,12 +73,13 @@ closes its HTTP and Prisma resources on shutdown signals.
 - **Sections and categories:** user-owned two-level classification. Archiving a
   section archives its child categories; archived records remain available only
   where the API explicitly supports historical references.
-- **Accounts:** user-owned financial locations with an optional starting balance
-  and positive savings goal. Current balances are calculated rather than
-  stored; immutable balance adjustments reconcile them to a real-world amount.
+- **Accounts:** user-owned financial locations with a stored current balance
+  and optional positive goal. Users may overwrite the balance directly;
+  transaction effects update it atomically.
 - **Transactions:** income, expense, and transfer movements. Transfers use
-  distinct source and destination accounts. Account `startingBalance` remains
-  the editable reconciliation baseline.
+  distinct source and destination accounts. Creating, editing, archiving, and
+  restoring transactions applies or reverses their account balance effects in
+  the same database transaction.
 - **Budget sections and budgets:** budget sections are independent,
   user-defined groups scoped to a user and month. Budgets associate one
   category with one budget section, while category/month uniqueness remains
@@ -86,5 +88,5 @@ closes its HTTP and Prisma resources on shutdown signals.
 - **Summary:** UTC-month activity totals and breakdowns, calculated from
   non-archived transactions.
 
-See [Account Balance Calculation](account-balances.md) for the balance
-formula, reconciliation concurrency, and transaction/reporting boundaries.
+See [Account Balance Management](account-balances.md) for stored balances,
+transaction synchronization, and reporting boundaries.

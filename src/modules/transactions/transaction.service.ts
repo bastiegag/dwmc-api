@@ -13,12 +13,16 @@ import {
     archiveForUser,
     lockTransactionForUpdate,
 } from './transaction.repository.js'
-import { findByIdForUser as findAccountByIdForUser } from '../accounts/account.repository.js'
+import {
+    findByIdForUser as findAccountByIdForUser,
+    updateBalanceByCents,
+} from '../accounts/account.repository.js'
 import {
     lockAccountsForBalanceMutation,
     runAccountBalanceTransaction,
 } from '../accounts/account-balance.repository.js'
 import { findByIdForUser as findCategoryByIdForUser } from '../categories/category.repository.js'
+import { toCents } from '../../shared/money/decimal.js'
 import type { TransactionWithRelations } from './transaction.repository.js'
 import type {
     CreateTransactionInput,
@@ -136,15 +140,18 @@ const applyCreateRelationFields = (
     data.toAccountId = null
 }
 
-const applyUpdateRelationFields = (
-    data: Prisma.TransactionUncheckedUpdateInput,
+const getUpdatedRelationFields = (
     input: UpdateTransactionInput,
     existing: TransactionWithRelations,
     resultingType: TransactionKind,
-) => {
+): Pick<
+    Prisma.TransactionUncheckedUpdateInput,
+    'accountId' | 'fromAccountId' | 'toAccountId' | 'categoryId'
+> => {
     if (resultingType === 'TRANSFER') {
-        const fromId = input.fromAccountId ?? existing.fromAccountId
-        const toId = input.toAccountId ?? existing.toAccountId
+        const fromId =
+            input.fromAccountId !== undefined ? input.fromAccountId : existing.fromAccountId
+        const toId = input.toAccountId !== undefined ? input.toAccountId : existing.toAccountId
         if (!fromId || !toId)
             throw new AppError(
                 'VALIDATION_ERROR',
@@ -153,23 +160,72 @@ const applyUpdateRelationFields = (
             )
         if (fromId === toId)
             throw new AppError('VALIDATION_ERROR', 'Transfer accounts must be different.', 422)
-        data.fromAccountId = fromId
-        data.toAccountId = toId
-        data.accountId = null
-        data.categoryId = null
-        return
+        return {
+            fromAccountId: fromId,
+            toAccountId: toId,
+            accountId: null,
+            categoryId: null,
+        }
     }
 
-    data.accountId = (input.accountId !== undefined ? input.accountId : existing.accountId) ?? null
-    data.fromAccountId = null
-    data.toAccountId = null
+    const accountId = (input.accountId !== undefined ? input.accountId : existing.accountId) ?? null
 
     if (resultingType === 'INCOME' || resultingType === 'EXPENSE') {
-        data.categoryId = input.categoryId !== undefined ? input.categoryId : existing.categoryId
-        return
+        return {
+            accountId,
+            fromAccountId: null,
+            toAccountId: null,
+            categoryId: input.categoryId !== undefined ? input.categoryId : existing.categoryId,
+        }
     }
 
-    data.categoryId = null
+    return {
+        accountId,
+        fromAccountId: null,
+        toAccountId: null,
+        categoryId: null,
+    }
+}
+
+type FinancialTransaction = Pick<
+    TransactionWithRelations,
+    'type' | 'amount' | 'accountId' | 'fromAccountId' | 'toAccountId' | 'isArchived'
+>
+
+const addFinancialEffect = (
+    deltas: Map<string, bigint>,
+    transaction: FinancialTransaction,
+    direction: 1n | -1n,
+) => {
+    if (transaction.isArchived) return
+    const amount = toCents(transaction.amount) * direction
+    const add = (accountId: string | null, cents: bigint) => {
+        if (accountId) deltas.set(accountId, (deltas.get(accountId) ?? 0n) + cents)
+    }
+
+    if (transaction.type === 'INCOME') add(transaction.accountId, amount)
+    if (transaction.type === 'EXPENSE') add(transaction.accountId, -amount)
+    if (transaction.type === 'TRANSFER') {
+        add(transaction.fromAccountId, -amount)
+        add(transaction.toAccountId, amount)
+    }
+}
+
+const applyTransactionBalanceChange = async (
+    tx: Prisma.TransactionClient,
+    userProfileId: string,
+    previous: FinancialTransaction | null,
+    next: FinancialTransaction | null,
+) => {
+    const deltas = new Map<string, bigint>()
+    if (previous) addFinancialEffect(deltas, previous, -1n)
+    if (next) addFinancialEffect(deltas, next, 1n)
+
+    for (const [accountId, cents] of deltas) {
+        if (cents !== 0n) {
+            await updateBalanceByCents(accountId, userProfileId, cents, tx)
+        }
+    }
 }
 
 export const listTransactions = async (authUser: AuthUser, query: GetTransactionsQueryInput) => {
@@ -283,6 +339,7 @@ export const createTransaction = async (authUser: AuthUser, input: CreateTransac
         applyCreateRelationFields(data, input)
 
         const created = await createForUser(profile.id, data, tx)
+        await applyTransactionBalanceChange(tx, profile.id, null, created)
         return serializeTransaction(created)
     })
 }
@@ -314,7 +371,8 @@ export const updateTransaction = async (
             ...(input.isArchived !== undefined ? { isArchived: input.isArchived } : {}),
         }
 
-        applyUpdateRelationFields(data, input, existing, resultingType)
+        const relationFields = getUpdatedRelationFields(input, existing, resultingType)
+        Object.assign(data, relationFields)
 
         if (resultingType === 'INCOME' || resultingType === 'EXPENSE') {
             const accountId = input.accountId !== undefined ? input.accountId : existing.accountId
@@ -333,9 +391,9 @@ export const updateTransaction = async (
             existing.accountId,
             existing.fromAccountId,
             existing.toAccountId,
-            data.accountId,
-            data.fromAccountId,
-            data.toAccountId,
+            relationFields.accountId,
+            relationFields.fromAccountId,
+            relationFields.toAccountId,
         ].filter((accountId): accountId is string => typeof accountId === 'string')
         await lockAccountsForBalanceMutation(tx, profile.id, accountIds)
 
@@ -372,6 +430,7 @@ export const updateTransaction = async (
 
         const updated = await updateForUser(id, profile.id, data, tx)
         if (!updated) throw new AppError('NOT_FOUND', 'Transaction not found', 404)
+        await applyTransactionBalanceChange(tx, profile.id, existing, updated)
         return serializeTransaction(updated)
     })
 }
@@ -392,6 +451,7 @@ export const archiveTransaction = async (authUser: AuthUser, id: string) => {
 
         const archived = await archiveForUser(id, profile.id, tx)
         if (!archived) throw new AppError('NOT_FOUND', 'Transaction not found', 404)
+        await applyTransactionBalanceChange(tx, profile.id, existing, archived)
         return serializeTransaction(archived)
     })
 }

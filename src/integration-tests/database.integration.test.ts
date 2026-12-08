@@ -2,12 +2,11 @@ import { beforeAll, beforeEach, afterAll, describe, expect, it } from 'vitest'
 import { prisma } from '../db/prisma.js'
 import type { AppError } from '../shared/errors/AppError.js'
 import { getMonthlySummary } from '../modules/summary/summary.service.js'
-import { createAccount, getAccountById } from '../modules/accounts/account.service.js'
-import { archiveAccount } from '../modules/accounts/account.service.js'
 import {
-    getAccountBalanceAdjustmentHistory,
-    reconcileAccountBalance,
-} from '../modules/accounts/account-balance-adjustment.service.js'
+    createAccount,
+    getAccountById,
+    updateAccount,
+} from '../modules/accounts/account.service.js'
 import { createBudget, listBudgets, updateBudget } from '../modules/budgets/budget.service.js'
 import {
     createBudgetSection,
@@ -20,6 +19,7 @@ import { createSection } from '../modules/sections/section.service.js'
 import {
     archiveTransaction,
     createTransaction,
+    updateTransaction,
 } from '../modules/transactions/transaction.service.js'
 import type { AuthUser } from '../types/app.js'
 import { assertSafeIntegrationDatabase } from './database-safety.js'
@@ -33,7 +33,6 @@ const clearDatabase = async () => {
         integrationFlag: process.env['DWMC_INTEGRATION_TEST'],
         nodeEnv: process.env['NODE_ENV'],
     })
-    await prisma.$executeRaw`TRUNCATE TABLE "AccountBalanceAdjustment"`
     await prisma.$transaction([
         prisma.transaction.deleteMany(),
         prisma.budget.deleteMany(),
@@ -120,7 +119,7 @@ describe('PostgreSQL persistence and domain integration', () => {
     it('preserves cents, balances, archive behavior, and month boundaries', async () => {
         const account = await createAccount(userOne, {
             name: 'Checking',
-            startingBalance: 100.1,
+            currentBalance: 100.1,
             color: '#000000',
             icon: 'wallet',
         })
@@ -481,69 +480,17 @@ describe('PostgreSQL persistence and domain integration', () => {
         expect(await prisma.budget.findUnique({ where: { id: budget.id } })).not.toBeNull()
     })
 
-    it('reconciles consecutive signed cent-precise differences without changing the baseline', async () => {
-        const account = await createAccount(userOne, {
-            name: 'Reconciled checking',
-            startingBalance: 100.1,
-            color: '#000000',
-            icon: 'wallet',
-        })
-
-        const first = await reconcileAccountBalance(userOne, account.id, {
-            actualBalance: 110.25,
-            note: 'First statement',
-        })
-        const second = await reconcileAccountBalance(userOne, account.id, {
-            actualBalance: 90.05,
-        })
-
-        expect(first).toMatchObject({
-            adjustment: {
-                amount: 10.15,
-                previousBalance: 100.1,
-                resultingBalance: 110.25,
-            },
-            currentBalance: 110.25,
-            noOp: false,
-        })
-        expect(second).toMatchObject({
-            adjustment: {
-                amount: -20.2,
-                previousBalance: 110.25,
-                resultingBalance: 90.05,
-            },
-            currentBalance: 90.05,
-            noOp: false,
-        })
-        expect(
-            Number(
-                (await prisma.account.findUnique({ where: { id: account.id } }))?.startingBalance,
-            ),
-        ).toBe(100.1)
-        expect(await prisma.transaction.count({ where: { accountId: account.id } })).toBe(0)
-
-        const history = await getAccountBalanceAdjustmentHistory(userOne, account.id, {
-            page: 1,
-            pageSize: 10,
-        })
-        expect(history.items.map(({ resultingBalance }) => resultingBalance)).toEqual([
-            90.05, 110.25,
-        ])
-        expect(history.meta.total).toBe(2)
-    })
-
-    it('includes reconciliation in account balances but not transaction or budget reports', async () => {
-        const section = await createSection(userOne, { name: 'Reconciliation', color: '#000000' })
+    it('overwrites stored balances without changing transaction or budget totals', async () => {
+        const section = await createSection(userOne, { name: 'Household', color: '#000000' })
         const category = await createCategory(userOne, {
-            name: 'Household',
-            icon: 'home',
+            name: 'Groceries',
+            icon: 'cart',
             sectionId: section.id,
         })
         const account = await createAccount(userOne, {
-            name: 'Savings',
-            type: 'SAVINGS',
+            name: 'Everyday account',
+            currentBalance: 100,
             goal: 500,
-            startingBalance: 100,
             color: '#000000',
             icon: 'wallet',
         })
@@ -557,141 +504,159 @@ describe('PostgreSQL persistence and domain integration', () => {
             month: '2026-11',
             amount: 50,
         })
-        await reconcileAccountBalance(userOne, account.id, { actualBalance: 150 })
+        await createTransaction(userOne, {
+            type: 'EXPENSE',
+            amount: 20,
+            date: '2026-11-02',
+            accountId: account.id,
+            categoryId: category.id,
+            merchant: null,
+            note: null,
+        })
 
-        expect((await getAccountById(userOne, account.id)).currentBalance).toBe(150)
+        const updated = await updateAccount(userOne, account.id, { currentBalance: -30.25 })
+        expect(updated.currentBalance).toBe(-30.25)
+        const metadataOnly = await updateAccount(userOne, account.id, { goal: 600 })
+        expect(metadataOnly).toMatchObject({ currentBalance: -30.25, goal: 600 })
+
         expect(
             (await getMonthlySummary(userOne, { month: '2026-11', recentLimit: 5 })).totals,
-        ).toMatchObject({ incomeTotal: 0, expenseTotal: 0, transactionCount: 0 })
-        expect(await prisma.transaction.count()).toBe(0)
+        ).toMatchObject({ incomeTotal: 0, expenseTotal: 20, transactionCount: 1 })
         expect(await listBudgets(userOne, { month: '2026-11', includeArchived: false })).toEqual([
-            expect.objectContaining({ spent: 0, transactionCount: 0 }),
+            expect.objectContaining({ spent: 20, transactionCount: 1 }),
         ])
+        expect(await prisma.transaction.count({ where: { accountId: account.id } })).toBe(1)
     })
 
-    it('keeps reconciled balances correct across later transactions and transfers', async () => {
+    it('maintains balances across transaction creation, edits, transfers, archive, and restore', async () => {
         const checking = await createAccount(userOne, {
             name: 'Checking',
-            startingBalance: 100,
+            currentBalance: 100,
             color: '#000000',
             icon: 'wallet',
         })
         const savings = await createAccount(userOne, {
             name: 'Savings',
-            startingBalance: 10,
+            currentBalance: 20,
             color: '#ffffff',
             icon: 'wallet',
         })
-        await reconcileAccountBalance(userOne, checking.id, { actualBalance: 80 })
-        await createTransaction(userOne, {
+        const other = await createAccount(userOne, {
+            name: 'Other',
+            currentBalance: -5,
+            color: '#ffffff',
+            icon: 'wallet',
+        })
+
+        const income = await createTransaction(userOne, {
             type: 'INCOME',
-            amount: 5,
+            amount: 10,
             date: '2026-11-01',
             accountId: checking.id,
             note: null,
         })
-        await createTransaction(userOne, {
+        const expense = await createTransaction(userOne, {
             type: 'EXPENSE',
-            amount: 3,
+            amount: 20,
             date: '2026-11-02',
             accountId: checking.id,
             categoryId: null,
             merchant: null,
             note: null,
         })
-        await createTransaction(userOne, {
+        await updateTransaction(userOne, expense.id, { amount: 25 })
+        await updateTransaction(userOne, expense.id, { type: 'INCOME', amount: 5 })
+        await updateTransaction(userOne, expense.id, { accountId: other.id })
+        await updateTransaction(userOne, expense.id, { merchant: 'Metadata only' })
+
+        expect((await getAccountById(userOne, checking.id)).currentBalance).toBe(110)
+        expect((await getAccountById(userOne, other.id)).currentBalance).toBe(0)
+
+        await archiveTransaction(userOne, expense.id)
+        await archiveTransaction(userOne, expense.id)
+        expect((await getAccountById(userOne, other.id)).currentBalance).toBe(-5)
+        await updateTransaction(userOne, expense.id, { isArchived: false })
+        expect((await getAccountById(userOne, other.id)).currentBalance).toBe(0)
+
+        const transfer = await createTransaction(userOne, {
             type: 'TRANSFER',
-            amount: 7,
+            amount: 15,
             date: '2026-11-03',
             fromAccountId: checking.id,
             toAccountId: savings.id,
             note: null,
         })
+        await updateTransaction(userOne, transfer.id, { toAccountId: other.id })
+        expect((await getAccountById(userOne, savings.id)).currentBalance).toBe(20)
+        expect((await getAccountById(userOne, other.id)).currentBalance).toBe(15)
 
-        expect((await getAccountById(userOne, checking.id)).currentBalance).toBe(75)
-        expect((await getAccountById(userOne, savings.id)).currentBalance).toBe(17)
+        await updateTransaction(userOne, transfer.id, { amount: 5 })
+        expect((await getAccountById(userOne, checking.id)).currentBalance).toBe(105)
+        expect((await getAccountById(userOne, other.id)).currentBalance).toBe(5)
+
+        await archiveTransaction(userOne, transfer.id)
+        expect((await getAccountById(userOne, checking.id)).currentBalance).toBe(110)
+        expect((await getAccountById(userOne, other.id)).currentBalance).toBe(0)
+        await updateTransaction(userOne, transfer.id, { isArchived: false })
+        expect((await getAccountById(userOne, checking.id)).currentBalance).toBe(105)
+        expect((await getAccountById(userOne, other.id)).currentBalance).toBe(5)
+        expect(await prisma.transaction.findUnique({ where: { id: income.id } })).not.toBeNull()
     })
 
-    it('rejects archived and unowned accounts and returns no-op for a negative actual balance', async () => {
-        const owned = await createAccount(userOne, {
-            name: 'Credit card',
-            type: 'CREDIT_CARD',
-            color: '#000000',
-            icon: 'credit-card',
-        })
-        expect(
-            await reconcileAccountBalance(userOne, owned.id, { actualBalance: -25.35 }),
-        ).toMatchObject({ currentBalance: -25.35, noOp: false })
-        expect(
-            await reconcileAccountBalance(userOne, owned.id, { actualBalance: -25.35 }),
-        ).toMatchObject({ adjustment: null, currentBalance: -25.35, noOp: true })
-
-        const foreign = await createAccount(userTwo, {
-            name: 'Private',
-            color: '#ffffff',
-            icon: 'wallet',
-        })
-        await expect(
-            reconcileAccountBalance(userOne, foreign.id, { actualBalance: 10 }),
-        ).rejects.toMatchObject({ statusCode: 404 } satisfies Partial<AppError>)
-
-        await archiveAccount(userOne, owned.id)
-        await expect(
-            reconcileAccountBalance(userOne, owned.id, { actualBalance: 10 }),
-        ).rejects.toMatchObject({ statusCode: 422 } satisfies Partial<AppError>)
-    })
-
-    it('serializes concurrent corrections and transaction writes on account rows', async () => {
+    it('rolls back a transaction when its account balance exceeds Decimal(12,2)', async () => {
         const account = await createAccount(userOne, {
-            name: 'Concurrent account',
-            startingBalance: 100,
+            name: 'Maximum balance',
+            currentBalance: 9_999_999_999.99,
             color: '#000000',
             icon: 'wallet',
         })
-        const concurrentCorrections = await Promise.all([
-            reconcileAccountBalance(userOne, account.id, { actualBalance: 80 }),
-            reconcileAccountBalance(userOne, account.id, { actualBalance: 80 }),
-        ])
-        expect(concurrentCorrections.filter(({ noOp }) => noOp)).toHaveLength(1)
-        expect(
-            await prisma.accountBalanceAdjustment.count({ where: { accountId: account.id } }),
-        ).toBe(1)
 
-        const [reconciliation] = await Promise.all([
-            reconcileAccountBalance(userOne, account.id, { actualBalance: 50 }),
+        await expect(
             createTransaction(userOne, {
-                type: 'EXPENSE',
-                amount: 10,
+                type: 'INCOME',
+                amount: 0.01,
                 date: '2026-11-04',
                 accountId: account.id,
-                categoryId: null,
-                merchant: null,
+                note: null,
+            }),
+        ).rejects.toThrow()
+
+        expect(await prisma.transaction.count({ where: { accountId: account.id } })).toBe(0)
+        expect((await getAccountById(userOne, account.id)).currentBalance).toBe(9_999_999_999.99)
+    })
+
+    it('serializes concurrent transactions and manual balance overwrites', async () => {
+        const account = await createAccount(userOne, {
+            name: 'Concurrent account',
+            currentBalance: 100,
+            color: '#000000',
+            icon: 'wallet',
+        })
+
+        await Promise.all(
+            Array.from({ length: 10 }, (_, index) =>
+                createTransaction(userOne, {
+                    type: index % 2 === 0 ? 'INCOME' : 'EXPENSE',
+                    amount: 0.1,
+                    date: `2026-11-${String(index + 1).padStart(2, '0')}`,
+                    accountId: account.id,
+                    ...(index % 2 === 0 ? {} : { categoryId: null, merchant: null }),
+                    note: null,
+                }),
+            ),
+        )
+        expect((await getAccountById(userOne, account.id)).currentBalance).toBe(100)
+
+        await Promise.all([
+            updateAccount(userOne, account.id, { currentBalance: 50 }),
+            createTransaction(userOne, {
+                type: 'INCOME',
+                amount: 10,
+                date: '2026-11-11',
+                accountId: account.id,
                 note: null,
             }),
         ])
-        const finalBalance = (await getAccountById(userOne, account.id)).currentBalance
-        expect(finalBalance).toBe(reconciliation.adjustment?.previousBalance === 80 ? 40 : 50)
-    })
-
-    it('rejects updates and deletes to persisted adjustment records', async () => {
-        const account = await createAccount(userOne, {
-            name: 'Immutable history',
-            color: '#000000',
-            icon: 'wallet',
-        })
-        const { adjustment } = await reconcileAccountBalance(userOne, account.id, {
-            actualBalance: 20,
-        })
-        if (!adjustment) throw new Error('Expected reconciliation adjustment')
-
-        await expect(
-            prisma.accountBalanceAdjustment.update({
-                where: { id: adjustment.id },
-                data: { note: 'edited' },
-            }),
-        ).rejects.toThrow(/immutable/)
-        await expect(
-            prisma.accountBalanceAdjustment.delete({ where: { id: adjustment.id } }),
-        ).rejects.toThrow(/immutable/)
+        expect([50, 60]).toContain((await getAccountById(userOne, account.id)).currentBalance)
     })
 })

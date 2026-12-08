@@ -29,7 +29,7 @@ vi.mock('../db/prisma.js', () => ({
         $queryRaw: vi.fn(),
         $transaction: vi.fn(),
         userProfile: { upsert: vi.fn() },
-        account: { findFirst: vi.fn(), findMany: vi.fn() },
+        account: { findFirst: vi.fn(), findMany: vi.fn(), update: vi.fn() },
         category: { findFirst: vi.fn() },
         transaction: {
             findMany: vi.fn(),
@@ -40,7 +40,6 @@ vi.mock('../db/prisma.js', () => ({
             aggregate: vi.fn(),
             groupBy: vi.fn(),
         },
-        accountBalanceAdjustment: { groupBy: vi.fn() },
     },
 }))
 
@@ -104,6 +103,24 @@ const configurePrismaMocks = () => {
             accounts.find((a) => a.id === where.id && a.userProfileId === where.userProfileId) ??
                 null,
         )
+    })
+    ;(prisma.account.update as any).mockImplementation(async ({ where, data }: any) => {
+        const index = accounts.findIndex(
+            (account) => account.id === where.id && account.userProfileId === where.userProfileId,
+        )
+        if (index < 0) throw new Error('Account not found')
+        const current = accounts[index]
+        const balanceUpdate = data.currentBalance
+        let currentBalance = Number(current.currentBalance ?? 0)
+        if (typeof balanceUpdate === 'number') currentBalance = balanceUpdate
+        else if (balanceUpdate?.increment !== undefined) {
+            currentBalance += Number(balanceUpdate.increment)
+        } else if (balanceUpdate?.decrement !== undefined) {
+            currentBalance -= Number(balanceUpdate.decrement)
+        }
+        const next = { ...current, currentBalance }
+        accounts[index] = next
+        return clone(next)
     })
     ;(prisma.category.findFirst as any).mockImplementation(async ({ where }: any) => {
         return clone(
@@ -233,7 +250,6 @@ const configurePrismaMocks = () => {
         }
         return [...grouped.values()]
     })
-    ;(prisma.accountBalanceAdjustment.groupBy as any).mockResolvedValue([])
 }
 
 describe('Transactions API', () => {
@@ -296,8 +312,7 @@ describe('Transactions API', () => {
             id: `account-${accountCounter++}`,
             userProfileId: `profile-auth-user-1`,
             name: 'A',
-            type: 'CHECKING',
-            startingBalance: 0,
+            currentBalance: 0,
             goal: null,
             color: '#000',
             icon: 'i',
@@ -325,8 +340,7 @@ describe('Transactions API', () => {
             id: 'acct-u2',
             userProfileId: 'profile-auth-user-2',
             name: 'X',
-            type: 'CHECKING',
-            startingBalance: 0,
+            currentBalance: 0,
             goal: null,
             color: '#000',
             icon: 'i',
@@ -353,8 +367,7 @@ describe('Transactions API', () => {
             id: 'archived-account',
             userProfileId: 'profile-auth-user-1',
             name: 'Archived',
-            type: 'CHECKING',
-            startingBalance: 0,
+            currentBalance: 0,
             goal: null,
             color: '#000',
             icon: 'i',
@@ -405,8 +418,7 @@ describe('Transactions API', () => {
             id: 'balance-account',
             userProfileId: 'profile-auth-user-1',
             name: 'Balance account',
-            type: 'CHECKING',
-            startingBalance: 100,
+            currentBalance: 80,
             goal: null,
             color: '#000',
             icon: 'i',
@@ -445,8 +457,7 @@ describe('Transactions API', () => {
                 id: 'old-account',
                 userProfileId: 'profile-auth-user-1',
                 name: 'Old account',
-                type: 'CHECKING',
-                startingBalance: 100,
+                currentBalance: 70,
                 goal: null,
                 color: '#000',
                 icon: 'i',
@@ -456,8 +467,7 @@ describe('Transactions API', () => {
                 id: 'new-account',
                 userProfileId: 'profile-auth-user-1',
                 name: 'New account',
-                type: 'CHECKING',
-                startingBalance: 200,
+                currentBalance: 200,
                 goal: null,
                 color: '#000',
                 icon: 'i',
@@ -497,8 +507,7 @@ describe('Transactions API', () => {
             id: 'type-account',
             userProfileId: 'profile-auth-user-1',
             name: 'Type account',
-            type: 'CHECKING',
-            startingBalance: 100,
+            currentBalance: 80,
             goal: null,
             color: '#000',
             icon: 'i',
@@ -526,9 +535,9 @@ describe('Transactions API', () => {
     })
 
     it('Changes transfer endpoints and recalculates both account balances', async () => {
-        for (const [id, startingBalance] of [
-            ['from-old', 100],
-            ['to-old', 50],
+        for (const [id, currentBalance] of [
+            ['from-old', 75],
+            ['to-old', 75],
             ['from-new', 200],
             ['to-new', 75],
         ] as const) {
@@ -536,8 +545,7 @@ describe('Transactions API', () => {
                 id,
                 userProfileId: 'profile-auth-user-1',
                 name: id,
-                type: 'CHECKING',
-                startingBalance,
+                currentBalance,
                 goal: null,
                 color: '#000',
                 icon: 'i',
@@ -647,8 +655,7 @@ describe('Transactions API', () => {
             id: 'acct-1',
             userProfileId: 'profile-auth-user-1',
             name: 'A',
-            type: 'CHECKING',
-            startingBalance: 0,
+            currentBalance: 0,
             goal: null,
             color: '#000',
             icon: 'i',
@@ -703,8 +710,7 @@ describe('Transactions API', () => {
             id: 'acct-p',
             userProfileId: 'profile-auth-user-1',
             name: 'A',
-            type: 'CHECKING',
-            startingBalance: 0,
+            currentBalance: 0,
             goal: null,
             color: '#000',
             icon: 'i',
@@ -744,8 +750,7 @@ describe('Transactions API', () => {
             id: 'acct-u1',
             userProfileId: 'profile-auth-user-1',
             name: 'A1',
-            type: 'CHECKING',
-            startingBalance: 0,
+            currentBalance: 0,
             goal: null,
             color: '#000',
             icon: 'i',
@@ -755,8 +760,7 @@ describe('Transactions API', () => {
             id: 'acct-u2',
             userProfileId: 'profile-auth-user-2',
             name: 'A2',
-            type: 'CHECKING',
-            startingBalance: 0,
+            currentBalance: 0,
             goal: null,
             color: '#000',
             icon: 'i',
@@ -795,8 +799,7 @@ describe('Transactions API', () => {
             id: 'acct-b',
             userProfileId: 'profile-auth-user-1',
             name: 'A',
-            type: 'CHECKING',
-            startingBalance: 100,
+            currentBalance: 50,
             goal: null,
             color: '#000',
             icon: 'i',
@@ -828,7 +831,7 @@ describe('Transactions API', () => {
         const listBody = (await list.json()) as any
         expect(listBody.data.find((t: any) => t.id === tx.id)).toBeUndefined()
 
-        // Check aggregate: balance should equal startingBalance (expense archived excluded)
+        // Archiving the expense restores the account's stored balance.
         const accRes = await app.request('/api/v1/accounts/' + acc.id, {
             headers: authHeader(TOKEN_USER_1),
         })

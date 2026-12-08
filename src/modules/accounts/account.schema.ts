@@ -6,20 +6,9 @@ const queryBooleanSchema = z
     .optional()
     .transform((value) => value === 'true')
 
-export const accountTypeSchema = z.enum([
-    'CHECKING',
-    'SAVINGS',
-    'CREDIT_CARD',
-    'CASH',
-    'INVESTMENT',
-    'LOAN',
-    'OTHER',
-])
-
 export const createAccountSchema = z.object({
     name: z.string().trim().min(1).max(80),
-    type: accountTypeSchema.optional(),
-    startingBalance: monetaryNumberSchema.optional(),
+    currentBalance: monetaryNumberSchema.optional(),
     goal: monetaryNumberSchema
         .refine((value) => value > 0, 'Number must be greater than 0')
         .nullable()
@@ -30,15 +19,13 @@ export const createAccountSchema = z.object({
 
 export const updateAccountSchema = z.object({
     name: z.string().trim().min(1).max(80).optional(),
-    type: accountTypeSchema.optional(),
-    startingBalance: monetaryNumberSchema.optional(),
+    currentBalance: monetaryNumberSchema.optional(),
     goal: monetaryNumberSchema
         .refine((value) => value > 0, 'Number must be greater than 0')
         .nullable()
         .optional(),
     color: z.string().trim().min(1).max(40).optional(),
     icon: z.string().trim().min(1).max(80).optional(),
-    isArchived: z.boolean().optional(),
 })
 
 export const accountParamsSchema = z.object({
@@ -46,7 +33,6 @@ export const accountParamsSchema = z.object({
 })
 
 export const getAccountsQuerySchema = z.object({
-    type: accountTypeSchema.optional(),
     includeArchived: queryBooleanSchema,
 })
 

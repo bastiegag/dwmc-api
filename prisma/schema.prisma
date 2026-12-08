@@ -12,22 +12,22 @@ datasource db {
 // All future tables (transactions, accounts, budgets, etc.) must reference
 // UserProfile.id to ensure data is always scoped to a single user.
 model UserProfile {
-  id         String   @id @default(cuid())
-  authUserId String   @unique
-  email      String?
-  firstName  String?
-  lastName   String?
-  displayName String?
-  preferredCurrency String   @default("CAD")
-  locale     String   @default("fr-CA")
-  sections   Section[]
-  categories Category[]
-  accounts   Account[]
-  transactions Transaction[]
-  budgets     Budget[]
-  budgetSections BudgetSection[]
-  createdAt  DateTime @default(now())
-  updatedAt  DateTime @updatedAt
+  id                String          @id @default(cuid())
+  authUserId        String          @unique
+  email             String?
+  firstName         String?
+  lastName          String?
+  displayName       String?
+  preferredCurrency String          @default("CAD")
+  locale            String          @default("fr-CA")
+  sections          Section[]
+  categories        Category[]
+  accounts          Account[]
+  transactions      Transaction[]
+  budgets           Budget[]
+  budgetSections    BudgetSection[]
+  createdAt         DateTime        @default(now())
+  updatedAt         DateTime        @updatedAt
 }
 
 model Section {
@@ -41,65 +41,52 @@ model Section {
   createdAt     DateTime    @default(now())
   updatedAt     DateTime    @updatedAt
 
-  @@index([userProfileId])
   @@unique([userProfileId, name])
+  @@index([userProfileId])
 }
 
 model Category {
-  id            String      @id @default(cuid())
+  id            String        @id @default(cuid())
   userProfileId String
-  userProfile   UserProfile @relation(fields: [userProfileId], references: [id], onDelete: Cascade)
+  userProfile   UserProfile   @relation(fields: [userProfileId], references: [id], onDelete: Cascade)
   sectionId     String
-  section       Section     @relation(fields: [sectionId], references: [id], onDelete: Cascade)
+  section       Section       @relation(fields: [sectionId], references: [id], onDelete: Cascade)
   name          String
   icon          String
-  isArchived    Boolean     @default(false)
-  transactions   Transaction[]
-  budgets        Budget[]
-  createdAt     DateTime    @default(now())
-  updatedAt     DateTime    @updatedAt
+  isArchived    Boolean       @default(false)
+  transactions  Transaction[]
+  budgets       Budget[]
+  createdAt     DateTime      @default(now())
+  updatedAt     DateTime      @updatedAt
 
+  @@unique([userProfileId, sectionId, name])
   @@index([userProfileId])
   @@index([sectionId])
-  @@unique([userProfileId, sectionId, name])
 }
 
 model Account {
-  id              String      @id @default(cuid())
-  userProfileId   String
-  userProfile     UserProfile @relation(fields: [userProfileId], references: [id], onDelete: Cascade)
+  id            String      @id @default(cuid())
+  userProfileId String
+  userProfile   UserProfile @relation(fields: [userProfileId], references: [id], onDelete: Cascade)
 
-  name            String
-  type            AccountType @default(CHECKING)
+  name           String
+  currentBalance Decimal  @default(0) @db.Decimal(12, 2)
+  goal           Decimal? @db.Decimal(12, 2)
 
-  startingBalance Decimal     @default(0) @db.Decimal(12, 2)
-  goal            Decimal?    @db.Decimal(12, 2)
+  transactions Transaction[] @relation("AccountTransactions")
+  transfersOut Transaction[] @relation("TransferFromAccount")
+  transfersIn  Transaction[] @relation("TransferToAccount")
 
-  transactions     Transaction[] @relation("AccountTransactions")
-  transfersOut     Transaction[] @relation("TransferFromAccount")
-  transfersIn      Transaction[] @relation("TransferToAccount")
-  balanceAdjustments AccountBalanceAdjustment[]
+  color String
+  icon  String
 
-  color           String
-  icon            String
+  isArchived Boolean @default(false)
 
-  isArchived      Boolean     @default(false)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
 
-  createdAt       DateTime    @default(now())
-  updatedAt       DateTime    @updatedAt
-
-  @@index([userProfileId])
   @@unique([userProfileId, name])
-}
-
-enum AccountType {
-  CHECKING
-  SAVINGS
-  CREDIT_CARD
-  CASH
-  INVESTMENT
-  LOAN
-  OTHER
+  @@index([userProfileId])
 }
 
 enum TransactionType {
@@ -109,32 +96,32 @@ enum TransactionType {
 }
 
 model Transaction {
-  id            String          @id @default(cuid())
+  id            String      @id @default(cuid())
   userProfileId String
-  userProfile   UserProfile    @relation(fields: [userProfileId], references: [id], onDelete: Cascade)
+  userProfile   UserProfile @relation(fields: [userProfileId], references: [id], onDelete: Cascade)
 
-  accountId     String?
-  account       Account?       @relation("AccountTransactions", fields: [accountId], references: [id])
+  accountId String?
+  account   Account? @relation("AccountTransactions", fields: [accountId], references: [id])
 
   fromAccountId String?
-  fromAccount   Account?       @relation("TransferFromAccount", fields: [fromAccountId], references: [id])
+  fromAccount   Account? @relation("TransferFromAccount", fields: [fromAccountId], references: [id])
 
-  toAccountId   String?
-  toAccount     Account?       @relation("TransferToAccount", fields: [toAccountId], references: [id])
+  toAccountId String?
+  toAccount   Account? @relation("TransferToAccount", fields: [toAccountId], references: [id])
 
-  categoryId    String?
-  category      Category?      @relation(fields: [categoryId], references: [id])
+  categoryId String?
+  category   Category? @relation(fields: [categoryId], references: [id])
 
-  type          TransactionType
-  amount        Decimal         @db.Decimal(12, 2)
-  date          DateTime
-  merchant      String?
-  note          String?
+  type     TransactionType
+  amount   Decimal         @db.Decimal(12, 2)
+  date     DateTime
+  merchant String?
+  note     String?
 
-  isArchived    Boolean         @default(false)
+  isArchived Boolean @default(false)
 
-  createdAt     DateTime        @default(now())
-  updatedAt     DateTime        @updatedAt
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
 
   @@index([userProfileId])
   @@index([accountId])
@@ -145,42 +132,29 @@ model Transaction {
   @@index([type])
 }
 
-model AccountBalanceAdjustment {
-  id               String   @id @default(cuid())
-  accountId        String
-  account          Account  @relation(fields: [accountId], references: [id])
-  amount           Decimal  @db.Decimal(12, 2)
-  previousBalance  Decimal  @db.Decimal(12, 2)
-  resultingBalance Decimal  @db.Decimal(12, 2)
-  note             String?
-  createdAt        DateTime @default(now())
-
-  @@index([accountId, createdAt(sort: Desc)])
-}
-
 model Budget {
   id            String      @id @default(cuid())
   userProfileId String
   userProfile   UserProfile @relation(fields: [userProfileId], references: [id], onDelete: Cascade)
 
-  categoryId    String
-  category      Category    @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+  categoryId String
+  category   Category @relation(fields: [categoryId], references: [id], onDelete: Cascade)
 
-  month         String
+  month           String
   budgetSectionId String
   budgetSection   BudgetSection @relation(fields: [budgetSectionId, userProfileId, month], references: [id, userProfileId, month], onDelete: Restrict)
-  amount        Decimal     @db.Decimal(12, 2)
+  amount          Decimal       @db.Decimal(12, 2)
 
-  isArchived    Boolean     @default(false)
+  isArchived Boolean @default(false)
 
-  createdAt     DateTime    @default(now())
-  updatedAt     DateTime    @updatedAt
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
 
+  @@unique([userProfileId, categoryId, month])
   @@index([userProfileId])
   @@index([categoryId])
   @@index([month])
   @@index([budgetSectionId])
-  @@unique([userProfileId, categoryId, month])
 }
 
 model BudgetSection {
