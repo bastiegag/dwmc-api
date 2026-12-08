@@ -70,23 +70,24 @@ its HTTP and Prisma resources on shutdown signals.
 
 ## Domain responsibilities
 
-- **Sections and categories:** user-owned two-level classification. Archiving a
-  section archives its child categories; archived records remain available only
-  where the API explicitly supports historical references.
+- **Sections and categories:** user-owned two-level classification with protected
+  per-user defaults. Deleting a section moves its categories into `Other`;
+  deleting a category reassigns its transactions to `Uncategorized` and deletes
+  its budgets atomically.
 - **Accounts:** user-owned financial locations with a stored current balance
   and optional positive goal. Users may overwrite the balance directly;
   transaction effects update it atomically.
 - **Transactions:** income, expense, and transfer movements. Transfers use
-  distinct source and destination accounts. Creating, editing, archiving, and
-  restoring transactions applies or reverses their account balance effects in
-  the same database transaction.
+  distinct source and destination accounts. Creating, editing, and deleting
+  transactions applies or reverses their account balance effects in the same
+  database transaction.
 - **Budget sections and budgets:** budget sections are independent,
   user-defined groups scoped to a user and month. Budgets associate one
   category with one budget section, while category/month uniqueness remains
   independent of that organizational grouping. Spending is calculated from
   category and month, never from budget section.
 - **Summary:** UTC-month activity totals and breakdowns, calculated from
-  non-archived transactions.
+  persisted transactions.
 
 See [Account Balance Management](account-balances.md) for stored balances,
 transaction synchronization, and reporting boundaries.

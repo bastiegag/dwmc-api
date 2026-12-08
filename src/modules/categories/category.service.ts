@@ -1,10 +1,11 @@
 import type { AuthUser } from '../../types/app.js'
+import type { Category } from '@prisma/client'
 import { AppError } from '../../shared/errors/AppError.js'
 import { getOrCreateUserProfile } from '../auth/auth.service.js'
-import { findActiveByIdForUser } from '../sections/section.repository.js'
+import { findByIdForUser as findSectionByIdForUser } from '../sections/section.repository.js'
 import {
-    archiveForUser,
     createForUser,
+    deleteForUser,
     findByIdForUser,
     findDuplicateByNameInSection,
     findManyByUserProfileId,
@@ -16,28 +17,33 @@ import type {
     UpdateCategoryInput,
 } from './category.schema.js'
 
+const serializeCategory = ({ systemKey, ...category }: Category) => ({
+    ...category,
+    isSystem: systemKey !== null,
+})
+
 export const listCategories = async (authUser: AuthUser, query: GetCategoriesQueryInput) => {
     const profile = await getOrCreateUserProfile(authUser)
 
     if (query.sectionId) {
-        const section = await findActiveByIdForUser(query.sectionId, profile.id)
+        const section = await findSectionByIdForUser(query.sectionId, profile.id)
         if (!section) {
             throw new AppError('VALIDATION_ERROR', 'Invalid sectionId', 400)
         }
     }
 
-    return findManyByUserProfileId(profile.id, {
-        includeArchived: query.includeArchived,
+    const result = await findManyByUserProfileId(profile.id, {
         sectionId: query.sectionId,
         cursor: query.cursor,
         limit: query.limit,
     })
+    return { ...result, items: result.items.map(serializeCategory) }
 }
 
 export const createCategory = async (authUser: AuthUser, input: CreateCategoryInput) => {
     const profile = await getOrCreateUserProfile(authUser)
 
-    const section = await findActiveByIdForUser(input.sectionId, profile.id)
+    const section = await findSectionByIdForUser(input.sectionId, profile.id)
     if (!section) {
         throw new AppError('VALIDATION_ERROR', 'Invalid sectionId', 400)
     }
@@ -47,7 +53,7 @@ export const createCategory = async (authUser: AuthUser, input: CreateCategoryIn
         throw new AppError('CONFLICT', 'Category name already exists in section', 409)
     }
 
-    return createForUser(profile.id, input)
+    return serializeCategory(await createForUser(profile.id, input))
 }
 
 export const getCategoryById = async (authUser: AuthUser, id: string) => {
@@ -58,7 +64,7 @@ export const getCategoryById = async (authUser: AuthUser, id: string) => {
         throw new AppError('NOT_FOUND', 'Category not found', 404)
     }
 
-    return category
+    return serializeCategory(category)
 }
 
 export const updateCategory = async (
@@ -72,10 +78,13 @@ export const updateCategory = async (
     if (!existing) {
         throw new AppError('NOT_FOUND', 'Category not found', 404)
     }
+    if (existing.systemKey !== null) {
+        throw new AppError('CONFLICT', 'The default category cannot be modified', 409)
+    }
 
     const targetSectionId = input.sectionId ?? existing.sectionId
     if (input.sectionId) {
-        const section = await findActiveByIdForUser(input.sectionId, profile.id)
+        const section = await findSectionByIdForUser(input.sectionId, profile.id)
         if (!section) {
             throw new AppError('VALIDATION_ERROR', 'Invalid sectionId', 400)
         }
@@ -99,21 +108,24 @@ export const updateCategory = async (
         throw new AppError('NOT_FOUND', 'Category not found', 404)
     }
 
-    return updated
+    return serializeCategory(updated)
 }
 
-export const archiveCategory = async (authUser: AuthUser, id: string) => {
+export const deleteCategory = async (authUser: AuthUser, id: string) => {
     const profile = await getOrCreateUserProfile(authUser)
 
     const existing = await findByIdForUser(id, profile.id)
     if (!existing) {
         throw new AppError('NOT_FOUND', 'Category not found', 404)
     }
+    if (existing.systemKey !== null) {
+        throw new AppError('CONFLICT', 'The default category cannot be deleted', 409)
+    }
 
-    const archived = await archiveForUser(id, profile.id)
-    if (!archived) {
+    const deleted = await deleteForUser(id, profile.id)
+    if (!deleted) {
         throw new AppError('NOT_FOUND', 'Category not found', 404)
     }
 
-    return archived
+    return serializeCategory(deleted)
 }

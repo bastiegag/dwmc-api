@@ -18,13 +18,12 @@ const budgetInclude = {
 
 export const findManyByUserProfileId = async (
     userProfileId: string,
-    options: { month: string; categoryId?: string; includeArchived?: boolean },
+    options: { month: string; categoryId?: string },
 ) => {
     const items = await prisma.budget.findMany({
         where: {
             userProfileId,
             month: options.month,
-            ...(options.includeArchived ? {} : { isArchived: false }),
             ...(options.categoryId ? { categoryId: options.categoryId } : {}),
         },
         include: budgetInclude,
@@ -70,11 +69,10 @@ export const updateForUser = async (
     }
 }
 
-export const archiveForUser = async (id: string, userProfileId: string) => {
+export const deleteForUser = async (id: string, userProfileId: string) => {
     try {
-        return await prisma.budget.update({
+        return await prisma.budget.delete({
             where: { id, userProfileId },
-            data: { isArchived: true },
             include: budgetInclude,
         })
     } catch (e) {
@@ -117,7 +115,6 @@ export const findExpenseTotalsByCategoryForMonth = async (
         by: ['categoryId'],
         where: {
             userProfileId,
-            isArchived: false,
             type: 'EXPENSE',
             date: { gte: new Date(startIso), lt: new Date(nextMonthStartIso) },
             categoryId: { not: null },

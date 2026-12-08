@@ -7,20 +7,18 @@ import { findTransactionsForMonth, findRecentTransactionsForMonth } from './summ
 import type { Transaction } from '@prisma/client'
 
 type Tx = Transaction & {
-    account?: { id: string; name: string; color: string; icon: string; type?: string } | null
+    account?: { id: string; name: string; color: string; icon: string } | null
     fromAccount?: {
         id: string
         name?: string
         color?: string
         icon?: string
-        type?: string
     } | null
     toAccount?: {
         id: string
         name?: string
         color?: string
         icon?: string
-        type?: string
     } | null
     category?: {
         id: string
@@ -42,7 +40,6 @@ type CategoryAgg = {
 type AccountAgg = {
     accountId: string
     name: string | null
-    type: string | null
     color: string | null
     icon: string | null
     incomeTotalCents: bigint
@@ -108,7 +105,6 @@ export const getMonthlySummary = async (
                     const acc: AccountAgg = existing ?? {
                         accountId: key,
                         name: t.account?.name ?? null,
-                        type: t.account?.type ?? null,
                         color: t.account?.color ?? null,
                         icon: t.account?.icon ?? null,
                         incomeTotalCents: 0n,
@@ -147,7 +143,6 @@ export const getMonthlySummary = async (
                     const acc: AccountAgg = existing ?? {
                         accountId: key,
                         name: t.account?.name ?? null,
-                        type: t.account?.type ?? null,
                         color: t.account?.color ?? null,
                         icon: t.account?.icon ?? null,
                         incomeTotalCents: 0n,
@@ -186,7 +181,6 @@ export const getMonthlySummary = async (
                     const acc: AccountAgg = existing ?? {
                         accountId: key,
                         name: t.fromAccount?.name ?? null,
-                        type: t.fromAccount?.type ?? null,
                         color: t.fromAccount?.color ?? null,
                         icon: t.fromAccount?.icon ?? null,
                         incomeTotalCents: 0n,
@@ -208,7 +202,6 @@ export const getMonthlySummary = async (
                     const acc: AccountAgg = existing ?? {
                         accountId: key,
                         name: t.toAccount?.name ?? null,
-                        type: t.toAccount?.type ?? null,
                         color: t.toAccount?.color ?? null,
                         icon: t.toAccount?.icon ?? null,
                         incomeTotalCents: 0n,
@@ -263,7 +256,6 @@ export const getMonthlySummary = async (
         const accountBreakdown = Array.from(accountMap.values()).map((a) => ({
             accountId: a.accountId,
             name: a.name,
-            type: a.type,
             color: a.color,
             icon: a.icon,
             incomeTotal: fromCents(a.incomeTotalCents),

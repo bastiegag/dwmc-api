@@ -5,7 +5,6 @@ import { prisma } from '../../db/prisma.js'
 type TransactionQueryClient = PrismaClient | Prisma.TransactionClient
 
 type FindManyOptions = {
-    includeArchived: boolean
     type?: TransactionType
     accountId?: string
     categoryId?: string
@@ -36,7 +35,6 @@ const isPrismaNotFoundError = (error: unknown): error is { code: string } => {
 
 const buildWhere = (userProfileId: string, options: FindManyOptions) => {
     const where: Prisma.TransactionWhereInput = { userProfileId }
-    if (!options.includeArchived) where.isArchived = false
     if (options.type) where.type = options.type
     if (options.accountId) where.accountId = options.accountId
     if (options.categoryId) where.categoryId = options.categoryId
@@ -116,15 +114,14 @@ export const updateForUser = async (
     }
 }
 
-export const archiveForUser = async (
+export const deleteForUser = async (
     id: string,
     userProfileId: string,
     db: TransactionQueryClient = prisma,
 ) => {
     try {
-        return await db.transaction.update({
+        return await db.transaction.delete({
             where: { id, userProfileId },
-            data: { isArchived: true },
             include: transactionInclude,
         })
     } catch (e) {

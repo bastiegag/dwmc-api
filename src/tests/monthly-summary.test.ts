@@ -13,7 +13,10 @@ vi.mock('../lib/supabase.js', () => ({
 
 vi.mock('../db/prisma.js', () => ({
     prisma: {
+        $transaction: vi.fn(),
         userProfile: { upsert: vi.fn() },
+        section: { upsert: vi.fn() },
+        category: { upsert: vi.fn() },
         transaction: { findMany: vi.fn() },
     },
 }))
@@ -30,6 +33,9 @@ const configureSupabaseMock = () => {
 }
 
 const configurePrismaMock = () => {
+    ;(prisma.$transaction as any).mockImplementation(async (operation: any) => operation(prisma))
+    ;(prisma.section.upsert as any).mockResolvedValue({ id: 'default-other' })
+    ;(prisma.category.upsert as any).mockResolvedValue({})
     ;(prisma.userProfile.upsert as any).mockImplementation(async ({ where, create }: any) => {
         const existing = profilesByAuthUserId.get(where.authUserId)
         if (existing) return clone(existing)
@@ -43,8 +49,6 @@ const configurePrismaMock = () => {
     })
     ;(prisma.transaction.findMany as any).mockImplementation(async ({ where, take }: any) => {
         let list = transactions.filter((t) => t.userProfileId === where.userProfileId)
-        if (where.isArchived !== undefined)
-            list = list.filter((t) => t.isArchived === where.isArchived)
         if (where.date) {
             const gte = where.date.gte
             const lt = where.date.lt
@@ -96,7 +100,6 @@ describe('Monthly Summary API', () => {
                 amount: 10,
                 date: '2026-05-31T23:59:59.999Z',
                 accountId: 'a1',
-                isArchived: false,
             },
             {
                 id: 'first',
@@ -105,7 +108,6 @@ describe('Monthly Summary API', () => {
                 amount: 20,
                 date: '2026-06-01T00:00:00.000Z',
                 accountId: 'a1',
-                isArchived: false,
             },
             {
                 id: 'last',
@@ -114,7 +116,6 @@ describe('Monthly Summary API', () => {
                 amount: 30,
                 date: '2026-06-30T23:59:59.999Z',
                 accountId: 'a1',
-                isArchived: false,
             },
             {
                 id: 'after',
@@ -123,7 +124,6 @@ describe('Monthly Summary API', () => {
                 amount: 40,
                 date: '2026-07-01T00:00:00.000Z',
                 accountId: 'a1',
-                isArchived: false,
             },
         )
 
@@ -146,7 +146,6 @@ describe('Monthly Summary API', () => {
                 amount: 25,
                 date: '2026-12-31T23:59:59.999Z',
                 accountId: 'a1',
-                isArchived: false,
             },
             {
                 id: 'january-first',
@@ -155,7 +154,6 @@ describe('Monthly Summary API', () => {
                 amount: 50,
                 date: '2027-01-01T00:00:00.000Z',
                 accountId: 'a1',
-                isArchived: false,
             },
         )
 
@@ -176,7 +174,6 @@ describe('Monthly Summary API', () => {
             amount: 29,
             date: '2028-02-29T23:59:59.999Z',
             accountId: 'a1',
-            isArchived: false,
         })
 
         const res = await app.request('/api/v1/summary/monthly?month=2028-02', {
@@ -196,7 +193,6 @@ describe('Monthly Summary API', () => {
             amount: 15,
             date: '2026-05-31T23:30:00-05:00',
             accountId: 'a1',
-            isArchived: false,
         })
 
         const mayResponse = await app.request('/api/v1/summary/monthly?month=2026-05', {
@@ -224,7 +220,6 @@ describe('Monthly Summary API', () => {
             date: iso,
             accountId: 'a1',
             categoryId: null,
-            isArchived: false,
             account: { id: 'a1', name: 'A', color: '#000', icon: 'i' },
         })
 
@@ -237,7 +232,7 @@ describe('Monthly Summary API', () => {
         expect(body.data.totals.transactionCount).toBe(1)
     })
 
-    it('Summary excludes archived transactions', async () => {
+    it('Summary includes all persisted transactions', async () => {
         const iso = '2026-06-05T00:00:00.000Z'
         transactions.push({
             id: 't1',
@@ -247,7 +242,6 @@ describe('Monthly Summary API', () => {
             date: iso,
             accountId: 'a1',
             categoryId: null,
-            isArchived: true,
         })
         transactions.push({
             id: 't2',
@@ -257,15 +251,14 @@ describe('Monthly Summary API', () => {
             date: iso,
             accountId: 'a1',
             categoryId: null,
-            isArchived: false,
         })
 
         const res = await app.request('/api/v1/summary/monthly?month=2026-06', {
             headers: authHeader(TOKEN_USER_1),
         })
         const body = (await res.json()) as SuccessBody<any>
-        expect(body.data.totals.transactionCount).toBe(1)
-        expect(body.data.totals.expenseTotal).toBe(20)
+        expect(body.data.totals.transactionCount).toBe(2)
+        expect(body.data.totals.expenseTotal).toBe(30)
     })
 
     it('Calculates income, expense, transfer and net totals correctly', async () => {
@@ -278,7 +271,6 @@ describe('Monthly Summary API', () => {
             date: iso,
             accountId: 'a1',
             categoryId: 'c1',
-            isArchived: false,
             category: {
                 id: 'c1',
                 name: 'Salary',
@@ -295,7 +287,6 @@ describe('Monthly Summary API', () => {
             date: iso,
             accountId: 'a1',
             categoryId: 'c2',
-            isArchived: false,
             category: {
                 id: 'c2',
                 name: 'Groceries',
@@ -311,7 +302,6 @@ describe('Monthly Summary API', () => {
             date: iso,
             fromAccountId: 'a1',
             toAccountId: 'a2',
-            isArchived: false,
             fromAccount: { id: 'a1', name: 'A1' },
             toAccount: { id: 'a2', name: 'A2' },
         })
@@ -337,7 +327,6 @@ describe('Monthly Summary API', () => {
             date: iso,
             accountId: 'a1',
             categoryId: 'c1',
-            isArchived: false,
             category: {
                 id: 'c1',
                 name: 'Foo',
@@ -366,7 +355,6 @@ describe('Monthly Summary API', () => {
                 amount: '0.1',
                 date: iso,
                 accountId: 'a1',
-                isArchived: false,
             },
             {
                 id: 'fractional-expense-2',
@@ -375,7 +363,6 @@ describe('Monthly Summary API', () => {
                 amount: '0.2',
                 date: iso,
                 accountId: 'a1',
-                isArchived: false,
             },
             {
                 id: 'fractional-transfer',
@@ -385,7 +372,6 @@ describe('Monthly Summary API', () => {
                 date: iso,
                 fromAccountId: 'a1',
                 toAccountId: 'a2',
-                isArchived: false,
             },
         )
 
@@ -409,7 +395,6 @@ describe('Monthly Summary API', () => {
             date: iso,
             accountId: 'a1',
             categoryId: null,
-            isArchived: false,
         })
         transactions.push({
             id: 'u2',
@@ -419,7 +404,6 @@ describe('Monthly Summary API', () => {
             date: iso,
             accountId: 'a1',
             categoryId: null,
-            isArchived: false,
         })
 
         const res = await app.request('/api/v1/summary/monthly?month=2026-06', {

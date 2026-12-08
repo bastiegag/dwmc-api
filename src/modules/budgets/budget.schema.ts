@@ -9,20 +9,17 @@ const monthSchema = z
         return month >= 1 && month <= 12
     }, 'Month must be a valid calendar month')
 
-const queryBooleanSchema = z
-    .enum(['true', 'false'])
-    .optional()
-    .transform((value) => value === 'true')
-
-export const createBudgetSchema = z.object({
-    categoryId: z.string().min(1),
-    budgetSectionId: z.string().min(1),
-    month: monthSchema,
-    amount: monetaryNumberSchema.refine(
-        (value) => value >= 0,
-        'Number must be greater than or equal to 0',
-    ),
-})
+export const createBudgetSchema = z
+    .object({
+        categoryId: z.string().min(1),
+        budgetSectionId: z.string().min(1),
+        month: monthSchema,
+        amount: monetaryNumberSchema.refine(
+            (value) => value >= 0,
+            'Number must be greater than or equal to 0',
+        ),
+    })
+    .strict()
 
 export const updateBudgetSchema = z
     .object({
@@ -31,17 +28,17 @@ export const updateBudgetSchema = z
         amount: monetaryNumberSchema
             .refine((value) => value >= 0, 'Number must be greater than or equal to 0')
             .optional(),
-        isArchived: z.boolean().optional(),
     })
     .strict()
 
 export const budgetParamsSchema = z.object({ id: z.string().min(1) })
 
-export const getBudgetsQuerySchema = z.object({
-    month: monthSchema.optional(),
-    categoryId: z.string().min(1).optional(),
-    includeArchived: queryBooleanSchema,
-})
+export const getBudgetsQuerySchema = z
+    .object({
+        month: monthSchema.optional(),
+        categoryId: z.string().min(1).optional(),
+    })
+    .strict()
 
 export type CreateBudgetInput = z.infer<typeof createBudgetSchema>
 export type UpdateBudgetInput = z.infer<typeof updateBudgetSchema>

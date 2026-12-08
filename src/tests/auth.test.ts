@@ -15,10 +15,13 @@ vi.mock('../lib/supabase.js', () => ({
 // Mock Prisma so tests never require a running database.
 vi.mock('../db/prisma.js', () => ({
     prisma: {
+        $transaction: vi.fn(),
         $queryRaw: vi.fn(),
         userProfile: {
             upsert: vi.fn(),
         },
+        section: { upsert: vi.fn() },
+        category: { upsert: vi.fn() },
     },
 }))
 
@@ -30,6 +33,12 @@ const BEARER = 'Bearer '
 describe('GET /api/v1/auth/me', () => {
     beforeEach(() => {
         vi.clearAllMocks()
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        ;(prisma.$transaction as any).mockImplementation(async (operation: any) =>
+            operation(prisma),
+        )
+        vi.mocked(prisma.section.upsert).mockResolvedValue({ id: 'default-other' } as never)
+        vi.mocked(prisma.category.upsert).mockResolvedValue({} as never)
     })
 
     it('returns 401 without an Authorization header', async () => {

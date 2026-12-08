@@ -10,7 +10,7 @@ import {
     findByIdForUser,
     createForUser,
     updateForUser,
-    archiveForUser,
+    deleteForUser,
     lockTransactionForUpdate,
 } from './transaction.repository.js'
 import {
@@ -43,7 +43,6 @@ type SerializedTransaction = {
     fromAccountId: string | null
     toAccountId: string | null
     categoryId: string | null
-    isArchived: boolean
     createdAt: string
     updatedAt: string
     account: TransactionWithRelations['account']
@@ -68,7 +67,6 @@ const serializeTransaction = (tx: TransactionWithRelations): SerializedTransacti
         fromAccountId: tx.fromAccountId,
         toAccountId: tx.toAccountId,
         categoryId: tx.categoryId,
-        isArchived: tx.isArchived,
         createdAt: toIso(tx.createdAt),
         updatedAt: toIso(tx.updatedAt),
         account: tx.account,
@@ -79,39 +77,24 @@ const serializeTransaction = (tx: TransactionWithRelations): SerializedTransacti
 }
 
 const ensureAccountOwned = async (
-    accountId: string | undefined,
+    accountId: string | null | undefined,
     userProfileId: string,
-    allowArchived = false,
     db?: PrismaClient | Prisma.TransactionClient,
 ) => {
     if (!accountId) return null
     const acct = await findAccountByIdForUser(accountId, userProfileId, db)
     if (!acct) throw new AppError('NOT_FOUND', 'Account not found', 404)
-    if (acct.isArchived && !allowArchived) {
-        throw new AppError(
-            'VALIDATION_ERROR',
-            'Archived accounts cannot receive new transactions.',
-            422,
-        )
-    }
     return acct
 }
 
 const ensureCategoryOwned = async (
-    categoryId: string | undefined,
+    categoryId: string | null | undefined,
     userProfileId: string,
-    allowArchived = false,
+    db?: PrismaClient | Prisma.TransactionClient,
 ) => {
     if (!categoryId) return null
-    const cat = await findCategoryByIdForUser(categoryId, userProfileId)
+    const cat = await findCategoryByIdForUser(categoryId, userProfileId, db)
     if (!cat) throw new AppError('NOT_FOUND', 'Category not found', 404)
-    if (cat.isArchived && !allowArchived) {
-        throw new AppError(
-            'VALIDATION_ERROR',
-            'Archived categories cannot receive new transactions.',
-            422,
-        )
-    }
     return cat
 }
 
@@ -152,13 +135,13 @@ const getUpdatedRelationFields = (
         const fromId =
             input.fromAccountId !== undefined ? input.fromAccountId : existing.fromAccountId
         const toId = input.toAccountId !== undefined ? input.toAccountId : existing.toAccountId
-        if (!fromId || !toId)
-            throw new AppError(
-                'VALIDATION_ERROR',
-                'Transfer transactions require both fromAccountId and toAccountId.',
-                422,
-            )
-        if (fromId === toId)
+        if (input.fromAccountId === null && existing.fromAccountId !== null) {
+            throw new AppError('VALIDATION_ERROR', 'Transfer source cannot be cleared.', 422)
+        }
+        if (input.toAccountId === null && existing.toAccountId !== null) {
+            throw new AppError('VALIDATION_ERROR', 'Transfer destination cannot be cleared.', 422)
+        }
+        if (fromId && toId && fromId === toId)
             throw new AppError('VALIDATION_ERROR', 'Transfer accounts must be different.', 422)
         return {
             fromAccountId: fromId,
@@ -169,6 +152,9 @@ const getUpdatedRelationFields = (
     }
 
     const accountId = (input.accountId !== undefined ? input.accountId : existing.accountId) ?? null
+    if (input.accountId === null && existing.accountId !== null) {
+        throw new AppError('VALIDATION_ERROR', 'Transaction account cannot be cleared.', 422)
+    }
 
     if (resultingType === 'INCOME' || resultingType === 'EXPENSE') {
         return {
@@ -189,7 +175,7 @@ const getUpdatedRelationFields = (
 
 type FinancialTransaction = Pick<
     TransactionWithRelations,
-    'type' | 'amount' | 'accountId' | 'fromAccountId' | 'toAccountId' | 'isArchived'
+    'type' | 'amount' | 'accountId' | 'fromAccountId' | 'toAccountId'
 >
 
 const addFinancialEffect = (
@@ -197,7 +183,6 @@ const addFinancialEffect = (
     transaction: FinancialTransaction,
     direction: 1n | -1n,
 ) => {
-    if (transaction.isArchived) return
     const amount = toCents(transaction.amount) * direction
     const add = (accountId: string | null, cents: bigint) => {
         if (accountId) deltas.set(accountId, (deltas.get(accountId) ?? 0n) + cents)
@@ -251,7 +236,6 @@ export const listTransactions = async (authUser: AuthUser, query: GetTransaction
     const take = query.pageSize
 
     const items = await findManyByUserProfileId(profile.id, {
-        includeArchived: Boolean(query.includeArchived),
         type: query.type,
         accountId: query.accountId,
         categoryId: query.categoryId,
@@ -265,7 +249,6 @@ export const listTransactions = async (authUser: AuthUser, query: GetTransaction
     })
 
     const total = await countManyByUserProfileId(profile.id, {
-        includeArchived: Boolean(query.includeArchived),
         type: query.type,
         accountId: query.accountId,
         categoryId: query.categoryId,
@@ -308,8 +291,8 @@ export const createTransaction = async (authUser: AuthUser, input: CreateTransac
                     'Income transactions require an account.',
                     422,
                 )
-            await ensureAccountOwned(input.accountId, profile.id, false, tx)
-            if (input.categoryId) await ensureCategoryOwned(input.categoryId, profile.id)
+            await ensureAccountOwned(input.accountId, profile.id, tx)
+            if (input.categoryId) await ensureCategoryOwned(input.categoryId, profile.id, tx)
             ensurePositiveAmount(input.amount)
         }
 
@@ -322,8 +305,8 @@ export const createTransaction = async (authUser: AuthUser, input: CreateTransac
                 )
             if (input.fromAccountId === input.toAccountId)
                 throw new AppError('VALIDATION_ERROR', 'Transfer accounts must be different.', 422)
-            await ensureAccountOwned(input.fromAccountId, profile.id, false, tx)
-            await ensureAccountOwned(input.toAccountId, profile.id, false, tx)
+            await ensureAccountOwned(input.fromAccountId, profile.id, tx)
+            await ensureAccountOwned(input.toAccountId, profile.id, tx)
             ensurePositiveAmount(input.amount)
         }
 
@@ -368,18 +351,29 @@ export const updateTransaction = async (
             ...(input.date !== undefined ? { date: new Date(input.date) } : {}),
             ...(input.merchant !== undefined ? { merchant: input.merchant } : {}),
             ...(input.note !== undefined ? { note: input.note } : {}),
-            ...(input.isArchived !== undefined ? { isArchived: input.isArchived } : {}),
         }
 
         const relationFields = getUpdatedRelationFields(input, existing, resultingType)
         Object.assign(data, relationFields)
 
-        if (resultingType === 'INCOME' || resultingType === 'EXPENSE') {
-            const accountId = input.accountId !== undefined ? input.accountId : existing.accountId
-            if (!accountId) {
+        if (existing.type !== resultingType) {
+            if (
+                (resultingType === 'INCOME' || resultingType === 'EXPENSE') &&
+                !relationFields.accountId
+            ) {
                 throw new AppError(
                     'VALIDATION_ERROR',
-                    `${resultingType} transactions require an account.`,
+                    `${resultingType} transactions require an account when changing type.`,
+                    422,
+                )
+            }
+            if (
+                resultingType === 'TRANSFER' &&
+                (!relationFields.fromAccountId || !relationFields.toAccountId)
+            ) {
+                throw new AppError(
+                    'VALIDATION_ERROR',
+                    'Transfer transactions require both accounts when changing type.',
                     422,
                 )
             }
@@ -397,33 +391,18 @@ export const updateTransaction = async (
         ].filter((accountId): accountId is string => typeof accountId === 'string')
         await lockAccountsForBalanceMutation(tx, profile.id, accountIds)
 
-        if (input.accountId)
-            await ensureAccountOwned(
-                input.accountId,
-                profile.id,
-                input.accountId === existing.accountId,
-                tx,
-            )
-        if (input.fromAccountId)
-            await ensureAccountOwned(
-                input.fromAccountId,
-                profile.id,
-                input.fromAccountId === existing.fromAccountId,
-                tx,
-            )
-        if (input.toAccountId)
-            await ensureAccountOwned(
-                input.toAccountId,
-                profile.id,
-                input.toAccountId === existing.toAccountId,
-                tx,
-            )
-        if (input.categoryId)
-            await ensureCategoryOwned(
-                input.categoryId,
-                profile.id,
-                input.categoryId === existing.categoryId,
-            )
+        if (typeof input.accountId === 'string') {
+            await ensureAccountOwned(input.accountId, profile.id, tx)
+        }
+        if (typeof input.fromAccountId === 'string') {
+            await ensureAccountOwned(input.fromAccountId, profile.id, tx)
+        }
+        if (typeof input.toAccountId === 'string') {
+            await ensureAccountOwned(input.toAccountId, profile.id, tx)
+        }
+        if (typeof input.categoryId === 'string') {
+            await ensureCategoryOwned(input.categoryId, profile.id, tx)
+        }
 
         const amountToCheck = input.amount !== undefined ? input.amount : Number(existing.amount)
         ensurePositiveAmount(amountToCheck)
@@ -435,7 +414,7 @@ export const updateTransaction = async (
     })
 }
 
-export const archiveTransaction = async (authUser: AuthUser, id: string) => {
+export const deleteTransaction = async (authUser: AuthUser, id: string) => {
     const profile = await getOrCreateUserProfile(authUser)
 
     return runAccountBalanceTransaction(async (tx) => {
@@ -449,9 +428,9 @@ export const archiveTransaction = async (authUser: AuthUser, id: string) => {
         ].filter((accountId): accountId is string => typeof accountId === 'string')
         await lockAccountsForBalanceMutation(tx, profile.id, accountIds)
 
-        const archived = await archiveForUser(id, profile.id, tx)
-        if (!archived) throw new AppError('NOT_FOUND', 'Transaction not found', 404)
-        await applyTransactionBalanceChange(tx, profile.id, existing, archived)
-        return serializeTransaction(archived)
+        const deleted = await deleteForUser(id, profile.id, tx)
+        if (!deleted) throw new AppError('NOT_FOUND', 'Transaction not found', 404)
+        await applyTransactionBalanceChange(tx, profile.id, existing, null)
+        return serializeTransaction(deleted)
     })
 }

@@ -1,5 +1,5 @@
-import { prisma } from '../../db/prisma.js'
 import type { AuthUser } from '../../types/app.js'
+import { upsertProfileWithDefaults } from '../profile/profile.repository.js'
 
 /**
  * Returns the UserProfile for the given Supabase user, creating or updating it
@@ -10,14 +10,5 @@ import type { AuthUser } from '../../types/app.js'
  * UserProfile via its `id` field.
  */
 export const getOrCreateUserProfile = async (authUser: AuthUser) => {
-    const profile = await prisma.userProfile.upsert({
-        where: { authUserId: authUser.id },
-        update: { email: authUser.email },
-        create: {
-            authUserId: authUser.id,
-            email: authUser.email,
-        },
-    })
-
-    return profile
+    return upsertProfileWithDefaults(authUser.id, authUser.email ?? null)
 }

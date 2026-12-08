@@ -1,33 +1,35 @@
-import { Prisma } from '@prisma/client'
+import { Prisma, type PrismaClient } from '@prisma/client'
 import { prisma } from '../../db/prisma.js'
+
+type SectionQueryClient = PrismaClient | Prisma.TransactionClient
+
+const uniqueCategoryName = (name: string, names: Set<string>) => {
+    if (!names.has(name)) return name
+
+    for (let suffix = 2; ; suffix += 1) {
+        const ending = ` (${suffix})`
+        const candidate = `${name.slice(0, 80 - ending.length)}${ending}`
+        if (!names.has(candidate)) return candidate
+    }
+}
 
 export const findManyByUserProfileId = async (
     userProfileId: string,
     options: {
-        includeArchived: boolean
         includeCategories: boolean
-        includeCategoryArchived: boolean
         cursor?: string
         limit: number
     },
 ) => {
     const items = await prisma.section.findMany({
-        where: {
-            userProfileId,
-            ...(options.includeArchived ? {} : { isArchived: false }),
-        },
+        where: { userProfileId },
         orderBy: { name: 'asc' },
         take: options.limit + 1,
         ...(options.cursor ? { cursor: { id: options.cursor }, skip: 1 } : {}),
         ...(options.includeCategories
             ? {
                   include: {
-                      categories: {
-                          ...(options.includeCategoryArchived
-                              ? {}
-                              : { where: { isArchived: false } }),
-                          orderBy: { name: 'asc' },
-                      },
+                      categories: { orderBy: { name: 'asc' } },
                   },
               }
             : {}),
@@ -43,25 +45,26 @@ export const findByIdForUser = async (
     id: string,
     userProfileId: string,
     options?: { includeCategories: boolean },
+    db: SectionQueryClient = prisma,
 ) => {
-    return prisma.section.findFirst({
+    return db.section.findFirst({
         where: { id, userProfileId },
         ...(options?.includeCategories
             ? {
                   include: {
-                      categories: {
-                          where: { isArchived: false },
-                          orderBy: { name: 'asc' },
-                      },
+                      categories: { orderBy: { name: 'asc' } },
                   },
               }
             : {}),
     })
 }
 
-export const findActiveByIdForUser = async (id: string, userProfileId: string) => {
-    return prisma.section.findFirst({
-        where: { id, userProfileId, isArchived: false },
+export const findOtherSectionForUser = async (
+    userProfileId: string,
+    db: SectionQueryClient = prisma,
+) => {
+    return db.section.findFirst({
+        where: { userProfileId, systemKey: 'OTHER' },
     })
 }
 
@@ -96,25 +99,52 @@ export const updateForUser = async (
     }
 }
 
-export const archiveSectionWithCategoriesForUser = async (id: string, userProfileId: string) => {
-    try {
-        return await prisma.$transaction(async (transaction) => {
-            await transaction.category.updateMany({
-                where: { sectionId: id, userProfileId },
-                data: { isArchived: true },
-            })
+export const deleteAndMoveCategoriesForUser = async (id: string, userProfileId: string) => {
+    return prisma.$transaction(async (tx) => {
+        const otherSection = await findOtherSectionForUser(userProfileId, tx)
+        if (!otherSection) throw new Error('The default Other section is missing')
 
-            return transaction.section.update({
-                where: { id, userProfileId },
-                data: { isArchived: true },
-            })
+        const sectionIds = [id, otherSection.id].sort()
+        await tx.$queryRaw`
+            SELECT "id"
+            FROM "Section"
+            WHERE "userProfileId" = ${userProfileId}
+              AND "id" IN (${Prisma.join(sectionIds)})
+            ORDER BY "id"
+            FOR UPDATE
+        `
+
+        const section = await tx.section.findFirst({ where: { id, userProfileId } })
+        if (!section) return null
+
+        const categories = await tx.category.findMany({
+            where: { sectionId: id, userProfileId },
+            orderBy: [{ name: 'asc' }, { id: 'asc' }],
         })
-    } catch (e) {
-        if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2025') {
-            return null
+        if (categories.some((category) => category.systemKey !== null)) {
+            throw new Error('A protected category cannot be moved out of the Other section')
         }
-        throw e
-    }
+
+        const names = new Set(
+            (
+                await tx.category.findMany({
+                    where: { sectionId: otherSection.id, userProfileId },
+                    select: { name: true },
+                })
+            ).map((category) => category.name),
+        )
+
+        for (const category of categories) {
+            const name = uniqueCategoryName(category.name, names)
+            await tx.category.update({
+                where: { id: category.id, userProfileId },
+                data: { sectionId: otherSection.id, name },
+            })
+            names.add(name)
+        }
+
+        return tx.section.delete({ where: { id, userProfileId } })
+    })
 }
 
 export const findDuplicateByName = async (
@@ -128,15 +158,5 @@ export const findDuplicateByName = async (
             name,
             ...(excludeId ? { id: { not: excludeId } } : {}),
         },
-    })
-}
-
-export const archiveCategoriesForSection = async (sectionId: string, userProfileId: string) => {
-    return prisma.category.updateMany({
-        where: {
-            sectionId,
-            userProfileId,
-        },
-        data: { isArchived: true },
     })
 }

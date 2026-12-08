@@ -1,11 +1,6 @@
 import { z } from 'zod'
 import { monetaryNumberSchema } from '../../shared/money/schema.js'
 
-const queryBooleanSchema = z
-    .enum(['true', 'false'])
-    .optional()
-    .transform((value) => value === 'true')
-
 export const transactionTypeSchema = z.enum(['INCOME', 'EXPENSE', 'TRANSFER'])
 
 export const transactionDateSchema = z
@@ -27,40 +22,46 @@ export const transactionDateSchema = z
 const merchantSchema = z.string().trim().max(120).nullable().optional()
 const noteSchema = z.string().trim().max(500).nullable().optional()
 
-const incomeSchema = z.object({
-    type: z.literal('INCOME'),
-    amount: monetaryNumberSchema.refine((n) => n > 0, {
-        message: 'Amount must be greater than 0',
-    }),
-    date: transactionDateSchema,
-    accountId: z.string().min(1),
-    categoryId: z.string().min(1).nullable().optional(),
-    merchant: merchantSchema,
-    note: noteSchema,
-})
+const incomeSchema = z
+    .object({
+        type: z.literal('INCOME'),
+        amount: monetaryNumberSchema.refine((n) => n > 0, {
+            message: 'Amount must be greater than 0',
+        }),
+        date: transactionDateSchema,
+        accountId: z.string().min(1),
+        categoryId: z.string().min(1).nullable().optional(),
+        merchant: merchantSchema,
+        note: noteSchema,
+    })
+    .strict()
 
-const expenseSchema = z.object({
-    type: z.literal('EXPENSE'),
-    amount: monetaryNumberSchema.refine((n) => n > 0, {
-        message: 'Amount must be greater than 0',
-    }),
-    date: transactionDateSchema,
-    accountId: z.string().min(1),
-    categoryId: z.string().min(1).nullable().optional(),
-    merchant: merchantSchema,
-    note: noteSchema,
-})
+const expenseSchema = z
+    .object({
+        type: z.literal('EXPENSE'),
+        amount: monetaryNumberSchema.refine((n) => n > 0, {
+            message: 'Amount must be greater than 0',
+        }),
+        date: transactionDateSchema,
+        accountId: z.string().min(1),
+        categoryId: z.string().min(1).nullable().optional(),
+        merchant: merchantSchema,
+        note: noteSchema,
+    })
+    .strict()
 
-const transferSchema = z.object({
-    type: z.literal('TRANSFER'),
-    amount: monetaryNumberSchema.refine((n) => n > 0, {
-        message: 'Amount must be greater than 0',
-    }),
-    date: transactionDateSchema,
-    fromAccountId: z.string().min(1),
-    toAccountId: z.string().min(1),
-    note: noteSchema,
-})
+const transferSchema = z
+    .object({
+        type: z.literal('TRANSFER'),
+        amount: monetaryNumberSchema.refine((n) => n > 0, {
+            message: 'Amount must be greater than 0',
+        }),
+        date: transactionDateSchema,
+        fromAccountId: z.string().min(1),
+        toAccountId: z.string().min(1),
+        note: noteSchema,
+    })
+    .strict()
 
 export const createTransactionSchema = z.discriminatedUnion('type', [
     incomeSchema,
@@ -68,42 +69,44 @@ export const createTransactionSchema = z.discriminatedUnion('type', [
     transferSchema,
 ])
 
-export const updateTransactionSchema = z.object({
-    type: transactionTypeSchema.optional(),
-    amount: monetaryNumberSchema.optional(),
-    date: transactionDateSchema.optional(),
-    accountId: z.string().min(1).optional().nullable(),
-    fromAccountId: z.string().min(1).optional().nullable(),
-    toAccountId: z.string().min(1).optional().nullable(),
-    categoryId: z.string().min(1).optional().nullable(),
-    merchant: merchantSchema,
-    note: noteSchema,
-    isArchived: z.boolean().optional(),
-})
+export const updateTransactionSchema = z
+    .object({
+        type: transactionTypeSchema.optional(),
+        amount: monetaryNumberSchema.optional(),
+        date: transactionDateSchema.optional(),
+        accountId: z.string().min(1).optional().nullable(),
+        fromAccountId: z.string().min(1).optional().nullable(),
+        toAccountId: z.string().min(1).optional().nullable(),
+        categoryId: z.string().min(1).optional().nullable(),
+        merchant: merchantSchema,
+        note: noteSchema,
+    })
+    .strict()
 
 export const transactionParamsSchema = z.object({ id: z.string().min(1) })
 
-export const getTransactionsQuerySchema = z.object({
-    type: transactionTypeSchema.optional(),
-    accountId: z.string().min(1).optional(),
-    categoryId: z.string().min(1).optional(),
-    fromAccountId: z.string().min(1).optional(),
-    toAccountId: z.string().min(1).optional(),
-    month: z
-        .string()
-        .regex(/^\d{4}-\d{2}$/)
-        .refine((value) => {
-            const month = Number(value.slice(5))
-            return month >= 1 && month <= 12
-        }, 'Month must be a valid calendar month')
-        .optional(),
-    startDate: transactionDateSchema.optional(),
-    endDate: transactionDateSchema.optional(),
-    search: z.string().trim().max(120).optional(),
-    includeArchived: queryBooleanSchema,
-    page: z.coerce.number().int().positive().default(1),
-    pageSize: z.coerce.number().int().positive().max(100).default(25),
-})
+export const getTransactionsQuerySchema = z
+    .object({
+        type: transactionTypeSchema.optional(),
+        accountId: z.string().min(1).optional(),
+        categoryId: z.string().min(1).optional(),
+        fromAccountId: z.string().min(1).optional(),
+        toAccountId: z.string().min(1).optional(),
+        month: z
+            .string()
+            .regex(/^\d{4}-\d{2}$/)
+            .refine((value) => {
+                const month = Number(value.slice(5))
+                return month >= 1 && month <= 12
+            }, 'Month must be a valid calendar month')
+            .optional(),
+        startDate: transactionDateSchema.optional(),
+        endDate: transactionDateSchema.optional(),
+        search: z.string().trim().max(120).optional(),
+        page: z.coerce.number().int().positive().default(1),
+        pageSize: z.coerce.number().int().positive().max(100).default(25),
+    })
+    .strict()
 
 export type CreateTransactionInput = z.infer<typeof createTransactionSchema>
 export type UpdateTransactionInput = z.infer<typeof updateTransactionSchema>

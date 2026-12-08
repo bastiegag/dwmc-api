@@ -14,7 +14,7 @@ import {
     createBudget,
     getBudgetById,
     updateBudget,
-    archiveBudget,
+    deleteBudget,
 } from './budget.service.js'
 
 const budgetRoutes = new Hono<AppBindings>()
@@ -51,7 +51,7 @@ budgetRoutes.patch('/:id', authMiddleware, async (c) => {
 budgetRoutes.delete('/:id', authMiddleware, async (c) => {
     const authUser = c.get('authUser')
     const params = parseOrThrow(budgetParamsSchema, c.req.param())
-    const b = await archiveBudget(authUser, params.id)
+    const b = await deleteBudget(authUser, params.id)
     return c.json(successResponse(b))
 })
 

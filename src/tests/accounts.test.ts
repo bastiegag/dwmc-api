@@ -33,7 +33,10 @@ vi.mock('../db/prisma.js', () => ({
             findFirst: vi.fn(),
             create: vi.fn(),
             update: vi.fn(),
+            delete: vi.fn(),
         },
+        section: { upsert: vi.fn() },
+        category: { upsert: vi.fn() },
     },
 }))
 
@@ -57,7 +60,6 @@ type Account = {
     goal: number | null
     color: string
     icon: string
-    isArchived: boolean
     createdAt: Date
     updatedAt: Date
 }
@@ -70,7 +72,6 @@ type SerializedAccount = {
     goal: number | null
     color: string
     icon: string
-    isArchived: boolean
     createdAt: string
     updatedAt: string
 }
@@ -92,6 +93,8 @@ const configureSupabaseMock = () => {
 const configurePrismaMocks = () => {
     ;(prisma.$transaction as any).mockImplementation(async (operation: any) => operation(prisma))
     ;(prisma.$queryRaw as any).mockResolvedValue([])
+    ;(prisma.section.upsert as any).mockResolvedValue({ id: 'default-other' })
+    ;(prisma.category.upsert as any).mockResolvedValue({})
     ;(prisma.userProfile.upsert as any).mockImplementation(
         async ({ where, update, create }: any) => {
             const existing = profilesByAuthUserId.get(where.authUserId)
@@ -123,10 +126,6 @@ const configurePrismaMocks = () => {
     ;(prisma.account.findMany as any).mockImplementation(async ({ where, orderBy }: any) => {
         let result = accounts.filter((account) => account.userProfileId === where.userProfileId)
 
-        if (where.isArchived !== undefined) {
-            result = result.filter((account) => account.isArchived === where.isArchived)
-        }
-
         if (orderBy?.name === 'asc') {
             result = [...result].sort((a, b) => a.name.localeCompare(b.name))
         }
@@ -156,7 +155,6 @@ const configurePrismaMocks = () => {
             goal: data.goal ?? null,
             color: data.color,
             icon: data.icon,
-            isArchived: false,
             createdAt: now,
             updatedAt: now,
         }
@@ -181,12 +179,18 @@ const configurePrismaMocks = () => {
             ...(data.goal !== undefined ? { goal: data.goal } : {}),
             ...(data.color !== undefined ? { color: data.color } : {}),
             ...(data.icon !== undefined ? { icon: data.icon } : {}),
-            ...(data.isArchived !== undefined ? { isArchived: data.isArchived } : {}),
             updatedAt: new Date(),
         }
 
         accounts[index] = next
         return clone(next)
+    })
+    ;(prisma.account.delete as any).mockImplementation(async ({ where }: any) => {
+        const index = accounts.findIndex(
+            (account) => account.id === where.id && account.userProfileId === where.userProfileId,
+        )
+        if (index < 0) throw new Error('Account not found')
+        return clone(accounts.splice(index, 1)[0])
     })
 }
 /* eslint-enable @typescript-eslint/no-explicit-any */
@@ -388,55 +392,11 @@ describe('Accounts API', () => {
         expect(body.data[0]!.name).toBe('Checking')
     })
 
-    it('listing accounts excludes archived accounts by default', async () => {
-        const createRes = await app.request('/api/v1/accounts', {
-            method: 'POST',
-            headers: {
-                ...authHeader(TOKEN_USER_1),
-                'Content-Type': 'application/json',
-            },
-            body: JSON.stringify({ name: 'Checking', color: '#3b82f6', icon: 'wallet' }),
-        })
-        const created = (await createRes.json()) as SuccessBody<SerializedAccount>
-
-        await app.request(`/api/v1/accounts/${created.data.id}`, {
-            method: 'DELETE',
+    it('rejects the removed includeArchived query parameter', async () => {
+        const response = await app.request('/api/v1/accounts?includeArchived=true', {
             headers: authHeader(TOKEN_USER_1),
         })
-
-        const res = await app.request('/api/v1/accounts', {
-            headers: authHeader(TOKEN_USER_1),
-        })
-
-        expect(res.status).toBe(200)
-        const body = (await res.json()) as SuccessBody<SerializedAccount[]>
-        expect(body.data).toHaveLength(0)
-    })
-
-    it('includeArchived=true includes archived accounts', async () => {
-        const createRes = await app.request('/api/v1/accounts', {
-            method: 'POST',
-            headers: {
-                ...authHeader(TOKEN_USER_1),
-                'Content-Type': 'application/json',
-            },
-            body: JSON.stringify({ name: 'Checking', color: '#3b82f6', icon: 'wallet' }),
-        })
-        const created = (await createRes.json()) as SuccessBody<SerializedAccount>
-
-        await app.request(`/api/v1/accounts/${created.data.id}`, {
-            method: 'DELETE',
-            headers: authHeader(TOKEN_USER_1),
-        })
-
-        const res = await app.request('/api/v1/accounts?includeArchived=true', {
-            headers: authHeader(TOKEN_USER_1),
-        })
-
-        expect(res.status).toBe(200)
-        const body = (await res.json()) as SuccessBody<SerializedAccount[]>
-        expect(body.data).toHaveLength(1)
-        expect(body.data[0]!.isArchived).toBe(true)
+        expect(response.status).toBe(422)
     })
 
     it("GET /api/v1/accounts/:id returns 404 for another user's account", async () => {
@@ -526,7 +486,7 @@ describe('Accounts API', () => {
         expect(body.error.code).toBe('CONFLICT')
     })
 
-    it('DELETE /api/v1/accounts/:id soft deletes by setting isArchived to true', async () => {
+    it('DELETE /api/v1/accounts/:id permanently deletes a zero-balance account', async () => {
         const createRes = await app.request('/api/v1/accounts', {
             method: 'POST',
             headers: {
@@ -544,7 +504,38 @@ describe('Accounts API', () => {
 
         expect(res.status).toBe(200)
         const body = (await res.json()) as SuccessBody<SerializedAccount>
-        expect(body.data.isArchived).toBe(true)
+        expect(body.data.currentBalance).toBe(0)
+        expect(accounts.some((account) => account.id === created.data.id)).toBe(false)
+
+        const repeatedDelete = await app.request(`/api/v1/accounts/${created.data.id}`, {
+            method: 'DELETE',
+            headers: authHeader(TOKEN_USER_1),
+        })
+        expect(repeatedDelete.status).toBe(404)
+    })
+
+    it('rejects deleting an account with a non-zero balance', async () => {
+        const createRes = await app.request('/api/v1/accounts', {
+            method: 'POST',
+            headers: {
+                ...authHeader(TOKEN_USER_1),
+                'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({
+                name: 'Nonzero',
+                currentBalance: -0.01,
+                color: 'primary',
+                icon: 'wallet',
+            }),
+        })
+        const created = (await createRes.json()) as SuccessBody<SerializedAccount>
+
+        const response = await app.request(`/api/v1/accounts/${created.data.id}`, {
+            method: 'DELETE',
+            headers: authHeader(TOKEN_USER_1),
+        })
+        expect(response.status).toBe(409)
+        expect(accounts.some((account) => account.id === created.data.id)).toBe(true)
     })
 
     it('allows a positive goal on any account', async () => {

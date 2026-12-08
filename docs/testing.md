@@ -31,7 +31,7 @@ Prioritize:
 - authentication and unauthorized requests
 - ownership and cross-user isolation
 - Zod validation and error envelopes
-- archive behavior
+- permanent deletion and its domain safeguards
 - month boundaries and date filters
 - transaction type rules
 - account balance calculations
@@ -54,4 +54,4 @@ npm run build
 npm run validate
 ```
 
-A test requiring a live database or real token must document that requirement explicitly and must not silently become part of the mocked default suite. Financial integration tests use PostgreSQL `Decimal(12,2)` values and assert user ownership, archive filtering, month boundaries, balances, and budget aggregation.
+A test requiring a live database or real token must document that requirement explicitly and must not silently become part of the mocked default suite. Financial integration tests use PostgreSQL `Decimal(12,2)` values and assert user ownership, permanent deletion behavior, month boundaries, balances, and budget aggregation.

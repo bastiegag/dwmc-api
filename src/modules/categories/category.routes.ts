@@ -10,8 +10,8 @@ import {
     updateCategorySchema,
 } from './category.schema.js'
 import {
-    archiveCategory,
     createCategory,
+    deleteCategory,
     getCategoryById,
     listCategories,
     updateCategory,
@@ -56,7 +56,7 @@ categoryRoutes.delete('/:id', authMiddleware, async (c) => {
     const authUser = c.get('authUser')
     const params = parseOrThrow(categoryParamsSchema, c.req.param())
 
-    const category = await archiveCategory(authUser, params.id)
+    const category = await deleteCategory(authUser, params.id)
     return c.json(successResponse(category))
 })
 

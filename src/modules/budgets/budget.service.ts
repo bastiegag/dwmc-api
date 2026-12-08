@@ -9,7 +9,7 @@ import {
     findByIdForUser,
     createForUser,
     updateForUser,
-    archiveForUser,
+    deleteForUser,
     findDuplicateByCategoryAndMonth,
     findExpenseTotalsByCategoryForMonth,
     findBudgetSectionByIdForUser,
@@ -58,7 +58,6 @@ const serializeBudgetRecord = (budget: BudgetWithCategory, spentCents = 0n, coun
         progress,
         isOverBudget: spentCents > amountCents,
         transactionCount: count,
-        isArchived: budget.isArchived as boolean,
         createdAt: toIso(budget.createdAt),
         updatedAt: toIso(budget.updatedAt),
         category: budget.category ?? null,
@@ -101,7 +100,6 @@ export const listBudgets = async (authUser: AuthUser, query: GetBudgetsQueryInpu
     const budgets = await findManyByUserProfileId(profile.id, {
         month,
         categoryId: query.categoryId,
-        includeArchived: Boolean(query.includeArchived),
     })
 
     const { startIso, nextIso } = getUtcMonthRange(month)
@@ -128,13 +126,6 @@ export const createBudget = async (authUser: AuthUser, input: CreateBudgetInput)
 
     const cat = await findCategoryByIdForUser(input.categoryId, profile.id)
     if (!cat) throw new AppError('NOT_FOUND', 'Category not found', 404)
-    if (cat.isArchived) {
-        throw new AppError(
-            'VALIDATION_ERROR',
-            'Archived categories cannot receive new budgets.',
-            422,
-        )
-    }
 
     const budgetSection = await findBudgetSectionByIdForUser(input.budgetSectionId, profile.id)
     if (!budgetSection) {
@@ -220,13 +211,6 @@ export const updateBudget = async (authUser: AuthUser, id: string, input: Update
     if (input.categoryId) {
         const cat = await findCategoryByIdForUser(input.categoryId, profile.id)
         if (!cat) throw new AppError('NOT_FOUND', 'Category not found', 404)
-        if (cat.isArchived && input.categoryId !== existing.categoryId) {
-            throw new AppError(
-                'VALIDATION_ERROR',
-                'Archived categories cannot receive new budgets.',
-                422,
-            )
-        }
     }
 
     if (input.budgetSectionId) {
@@ -293,23 +277,25 @@ export const updateBudget = async (authUser: AuthUser, id: string, input: Update
     return serializeBudgetRecord(updated, spentCents, count)
 }
 
-export const archiveBudget = async (authUser: AuthUser, id: string) => {
+export const deleteBudget = async (authUser: AuthUser, id: string) => {
     const profile = await getOrCreateUserProfile(authUser)
 
-    const archived = await archiveForUser(id, profile.id)
-    if (!archived) throw new AppError('NOT_FOUND', 'Budget not found', 404)
+    const existing = await findByIdForUser(id, profile.id)
+    if (!existing) throw new AppError('NOT_FOUND', 'Budget not found', 404)
+    const deleted = await deleteForUser(id, profile.id)
+    if (!deleted) throw new AppError('NOT_FOUND', 'Budget not found', 404)
 
-    const { startIso, nextIso } = getUtcMonthRange(archived.month)
+    const { startIso, nextIso } = getUtcMonthRange(deleted.month)
     const aggs = (await findExpenseTotalsByCategoryForMonth(
         profile.id,
         startIso,
         nextIso,
     )) as ExpenseAgg[]
-    const found = aggs.find((a) => a.categoryId === archived.categoryId)
+    const found = aggs.find((a) => a.categoryId === deleted.categoryId)
     const spentCents = found ? toCents(found._sum.amount ?? 0) : 0n
     const count = found ? found._count.id : 0
 
-    return serializeBudgetRecord(archived, spentCents, count)
+    return serializeBudgetRecord(deleted, spentCents, count)
 }
 
 export default {}

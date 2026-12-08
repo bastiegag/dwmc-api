@@ -17,10 +17,13 @@ vi.mock('../lib/supabase.js', () => ({
 
 vi.mock('../db/prisma.js', () => ({
     prisma: {
+        $transaction: vi.fn(),
         userProfile: {
             upsert: vi.fn(),
             update: vi.fn(),
         },
+        section: { upsert: vi.fn() },
+        category: { upsert: vi.fn() },
     },
 }))
 
@@ -42,6 +45,9 @@ const profiles = new Map<string, Profile>()
 const clone = <T>(value: T): T => structuredClone(value)
 
 const configureMocks = () => {
+    ;(prisma.$transaction as any).mockImplementation(async (operation: any) => operation(prisma))
+    ;(prisma.section.upsert as any).mockResolvedValue({ id: 'default-other' })
+    ;(prisma.category.upsert as any).mockResolvedValue({})
     vi.mocked(supabase.auth.getUser).mockImplementation(
         createSupabaseGetUserMock(undefined, 'Invalid JWT') as never,
     )

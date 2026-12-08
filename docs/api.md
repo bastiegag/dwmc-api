@@ -38,25 +38,25 @@ includes the same request ID in structured request logs.
 
 ## Endpoint Inventory
 
-| Method           | Path                          | Access        | Result                                        |
-| ---------------- | ----------------------------- | ------------- | --------------------------------------------- |
-| GET              | `/health`                     | Public        | `{ data: { status: "ok" } }`.                 |
-| GET              | `/ready`                      | Public        | Database readiness or `503`.                  |
-| GET              | `/api/v1/auth/me`             | Authenticated | Supabase user and synchronized `UserProfile`. |
-| GET/POST         | `/api/v1/sections`            | Authenticated | Cursor-paginated list or create.              |
-| GET/PATCH/DELETE | `/api/v1/sections/:id`        | Authenticated | Read, update, or archive a section.           |
-| GET/POST         | `/api/v1/categories`          | Authenticated | Cursor-paginated list or create.              |
-| GET/PATCH/DELETE | `/api/v1/categories/:id`      | Authenticated | Read, update, or archive a category.          |
-| GET/POST         | `/api/v1/accounts`            | Authenticated | Account list or create.                       |
-| GET/PATCH/DELETE | `/api/v1/accounts/:id`        | Authenticated | Read, update, or archive an account.          |
-| GET/POST         | `/api/v1/transactions`        | Authenticated | Offset-paginated list or create.              |
-| GET/PATCH/DELETE | `/api/v1/transactions/:id`    | Authenticated | Read, update, or archive a transaction.       |
-| GET              | `/api/v1/summary/monthly`     | Authenticated | Monthly summary and recent transactions.      |
-| GET/POST         | `/api/v1/budget-sections`     | Authenticated | Month-scoped budget section list or create.   |
-| PATCH/DELETE     | `/api/v1/budget-sections/:id` | Authenticated | Rename or delete an empty budget section.     |
-| GET/POST         | `/api/v1/budgets`             | Authenticated | Monthly budget list or create.                |
-| GET/PATCH/DELETE | `/api/v1/budgets/:id`         | Authenticated | Read, update, or archive a budget.            |
-| GET/PATCH        | `/api/v1/profile`             | Authenticated | Current user's profile; GET initializes it.   |
+| Method           | Path                          | Access        | Result                                             |
+| ---------------- | ----------------------------- | ------------- | -------------------------------------------------- |
+| GET              | `/health`                     | Public        | `{ data: { status: "ok" } }`.                      |
+| GET              | `/ready`                      | Public        | Database readiness or `503`.                       |
+| GET              | `/api/v1/auth/me`             | Authenticated | Supabase user and synchronized `UserProfile`.      |
+| GET/POST         | `/api/v1/sections`            | Authenticated | Cursor-paginated list or create.                   |
+| GET/PATCH/DELETE | `/api/v1/sections/:id`        | Authenticated | Read, update, or permanently delete a section.     |
+| GET/POST         | `/api/v1/categories`          | Authenticated | Cursor-paginated list or create.                   |
+| GET/PATCH/DELETE | `/api/v1/categories/:id`      | Authenticated | Read, update, or permanently delete a category.    |
+| GET/POST         | `/api/v1/accounts`            | Authenticated | Account list or create.                            |
+| GET/PATCH/DELETE | `/api/v1/accounts/:id`        | Authenticated | Read, update, or permanently delete an account.    |
+| GET/POST         | `/api/v1/transactions`        | Authenticated | Offset-paginated list or create.                   |
+| GET/PATCH/DELETE | `/api/v1/transactions/:id`    | Authenticated | Read, update, or permanently delete a transaction. |
+| GET              | `/api/v1/summary/monthly`     | Authenticated | Monthly summary and recent transactions.           |
+| GET/POST         | `/api/v1/budget-sections`     | Authenticated | Month-scoped budget section list or create.        |
+| PATCH/DELETE     | `/api/v1/budget-sections/:id` | Authenticated | Rename or delete an empty budget section.          |
+| GET/POST         | `/api/v1/budgets`             | Authenticated | Monthly budget list or create.                     |
+| GET/PATCH/DELETE | `/api/v1/budgets/:id`         | Authenticated | Read, update, or permanently delete a budget.      |
+| GET/PATCH        | `/api/v1/profile`             | Authenticated | Current user's profile; GET initializes it.        |
 
 Request schemas are defined beside each route in `src/modules/*/*.schema.ts`.
 Business rules and resource filters are summarized in this document; the route,
@@ -70,13 +70,13 @@ Sections and categories use `cursor` and `limit` query parameters. The shared pa
 Budget sections require `month=YYYY-MM` and use the same `cursor` and `limit`
 pagination contract.
 
-Transactions use `page` and `pageSize`, plus optional type, account/category relation IDs, date/month, search, and archive filters. A `month=YYYY-MM` filter is converted to the UTC month range. `startDate` and `endDate` are also supported by the transaction schema.
+Transactions use `page` and `pageSize`, plus optional type, account/category relation IDs, date/month, and search filters. A `month=YYYY-MM` filter is converted to the UTC month range. `startDate` and `endDate` are also supported by the transaction schema.
 
-Budgets accept `month`, `categoryId`, and `includeArchived`. Summary accepts `month` and `recentLimit`; recent results are capped at `20` and default to `5`.
+Budgets accept `month` and `categoryId`. Summary accepts `month` and `recentLimit`; recent results are capped at `20` and default to `5`.
 
-## Dates, Money, and Archives
+## Dates, Money, and Deletion
 
-Dates serialize as ISO strings. Month values use `YYYY-MM` and are calculated with UTC start-of-month and next-month boundaries. Prisma Decimal values are serialized to JSON numbers. Resource delete operations set `isArchived`; archived records are excluded by default where list queries provide that behavior.
+Dates serialize as ISO strings. Month values use `YYYY-MM` and are calculated with UTC start-of-month and next-month boundaries. Prisma Decimal values are serialized to JSON numbers. DELETE operations permanently remove records; there are no archive fields or include-archived filters.
 
 For frontend consumption patterns, see `dwmc-web/docs/api.md` in the sibling
 repository. Authentication and authorization responsibilities are documented in
@@ -88,8 +88,8 @@ before merging the backend change.
 The API is authoritative for monetary validation and calculations. Monetary
 inputs are finite, limited to PostgreSQL `Decimal(12,2)`, and restricted to
 two decimal places before persistence. Account balances and summaries use
-integer-cent arithmetic, and archived transactions are excluded from active
-balances, summaries, and budget expense totals.
+integer-cent arithmetic. Persisted transactions contribute to balances,
+summaries, and budget expense totals until permanently deleted.
 
 Authenticated resource queries are scoped by the local `UserProfile.id`
 resolved from the verified Supabase user. Services validate ownership of every
@@ -104,8 +104,9 @@ accepts `name`, optional `currentBalance`, optional positive `goal`, `color`,
 and `icon`; an omitted balance defaults to zero. `PATCH /api/v1/accounts/:id`
 accepts those fields optionally and replaces
 `currentBalance` only when supplied. Balances may be positive, negative, or
-zero. Goals are not restricted by account type. Account deletion continues to
-archive the account.
+zero. Goals are not restricted by account type. Accounts can be permanently
+deleted only when their current balance is zero. Deleting an account preserves
+transaction history by setting its account references to null.
 
 Manual balance updates change only `Account.currentBalance`; they do not
 create transactions or affect income, expense, budget, or transaction reports.
@@ -115,19 +116,23 @@ updates and migration details.
 Transactions use one of `INCOME`, `EXPENSE`, or `TRANSFER`. Income and expense
 use one account and may use a category. Transfers use different
 `fromAccountId` and `toAccountId` values and do not use a category. All
-transaction amounts must be positive. Archived transactions are excluded from
-default lists, balances, summaries, and budget totals.
+transaction amounts must be positive. Updating a transaction reverses its
+previous balance effect and applies the new one atomically. Deleting a
+transaction permanently removes it and reverses its balance effect once.
 
 Sections and categories form a user-owned two-level hierarchy. A category's
-section must belong to the same user. Archived sections cannot receive new
-categories; archiving a section archives its child categories atomically.
+section must belong to the same user. Each user has protected default `Other`
+and `Uncategorized` records. Deleting a section moves its categories into
+`Other`, resolving name collisions with a deterministic suffix. Deleting a
+category reassigns its transactions to `Uncategorized` and deletes budgets
+associated with that category in the same transaction. The protected defaults
+cannot be changed or deleted.
 
 Budget sections are independent, user-defined groups scoped to one
 `YYYY-MM` month. `POST /api/v1/budget-sections` accepts `{ "name", "month" }`;
 `PATCH /api/v1/budget-sections/:id` accepts `{ "name" }`. Names are unique per
 user and month. `DELETE /api/v1/budget-sections/:id` permanently deletes only
-empty sections and returns `409` when any budget (including an archived budget)
-references the section. The list returns `{ data, nextCursor }`; create returns
+empty sections and returns `409` when any budget references the section. The list returns `{ data, nextCursor }`; create returns
 `201` with `{ data: { id, userProfileId, name, month, createdAt, updatedAt } }`.
 Rename and delete return the section in the standard `{ data }` envelope.
 An unowned section is reported as `404`; duplicate names and attempts to delete
@@ -142,10 +147,9 @@ per user and month. `PATCH /api/v1/budgets/:id` can move a budget by changing
 `budgetSectionId`, but cannot change its month; including `month` in a patch is
 a validation error (`422`). Responses include
 `budgetSectionId` and `{ id, name, month }` budget section metadata alongside
-the original category and its category-section metadata. Archived categories
-cannot receive new budgets. Spending counts only non-archived expense
-transactions for the same user and category in the UTC month range, regardless
-of budget section.
+the original category and its category-section metadata. Spending counts persisted
+expense transactions for the same user and category in the UTC month range,
+regardless of budget section.
 
 The monthly summary uses an inclusive UTC month start and exclusive next-month
 boundary. Its account breakdown represents activity during that month, not

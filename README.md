@@ -10,7 +10,7 @@ The companion frontend is [`dwmc-web`](https://github.com/bastiegag/dwmc-web). T
 - Validate request payloads and enforce ownership at the API boundary.
 - Apply account, category, transaction, budget, profile, and monthly-summary rules.
 - Persist application data through Prisma and local PostgreSQL.
-- Expose stable response envelopes, pagination, archive behavior, money handling, and error semantics.
+- Expose stable response envelopes, pagination, permanent deletion safeguards, money handling, and error semantics.
 
 ## Architecture
 
@@ -89,8 +89,10 @@ npm run db:reset
 npm run db:seed
 ```
 
-`npm run db:migrate` creates and applies local development migrations. Commit
-schema changes and migrations together. The normal test suite mocks Prisma and
+`npm run db:migrate` applies the current initial migration to a fresh local
+database. The repository currently keeps one initial migration; it is not an
+upgrade path for databases with the former migration history. Commit schema
+changes and migrations together. The normal test suite mocks Prisma and
 Supabase and does not require live credentials or a running database.
 
 The isolated PostgreSQL integration suite uses the exact dedicated
@@ -119,7 +121,9 @@ integration suite at `dwmc_api` or a production database.
 production build. The active CI workflow runs the same quality gates for this
 repository.
 
-To reset local application data, run `npm run db:reset`; this is destructive.
+To reset local application data, run `npm run db:reset`; this is destructive
+and must only be used when intentionally discarding local data. Never use it
+against a deployed or otherwise persistent database.
 The optional `npm run db:seed` command creates development records and is not
 required for a first run. `npm run db:studio` opens Prisma Studio for the local
 database.

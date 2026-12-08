@@ -17,8 +17,11 @@ vi.mock('../lib/supabase.js', () => ({
 
 vi.mock('../db/prisma.js', () => ({
     prisma: {
+        $transaction: vi.fn(),
         $queryRaw: vi.fn(),
         userProfile: { upsert: vi.fn() },
+        section: { upsert: vi.fn() },
+        category: { upsert: vi.fn() },
         budgetSection: {
             findMany: vi.fn(),
             findFirst: vi.fn(),
@@ -37,6 +40,9 @@ let budgets: any[] = []
 let sectionCounter = 1
 
 const configurePrismaMocks = () => {
+    ;(prisma.$transaction as any).mockImplementation(async (operation: any) => operation(prisma))
+    ;(prisma.section.upsert as any).mockResolvedValue({ id: 'default-other' })
+    ;(prisma.category.upsert as any).mockResolvedValue({})
     ;(prisma.userProfile.upsert as any).mockImplementation(
         async ({ where, create, update }: any) => {
             const existing = profilesByAuthUserId.get(where.authUserId)
@@ -270,7 +276,7 @@ describe('Budget sections API', () => {
                 month: '2026-06',
             },
         )
-        budgets.push({ budgetSectionId: 'used', isArchived: true })
+        budgets.push({ budgetSectionId: 'used' })
 
         const deleteSection = (id: string) =>
             app.request(`http://localhost/api/v1/budget-sections/${id}`, {

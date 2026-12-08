@@ -4,21 +4,32 @@ import type { AppError } from '../shared/errors/AppError.js'
 import { getMonthlySummary } from '../modules/summary/summary.service.js'
 import {
     createAccount,
+    deleteAccount,
     getAccountById,
     updateAccount,
 } from '../modules/accounts/account.service.js'
-import { createBudget, listBudgets, updateBudget } from '../modules/budgets/budget.service.js'
+import {
+    createBudget,
+    deleteBudget,
+    listBudgets,
+    updateBudget,
+} from '../modules/budgets/budget.service.js'
 import {
     createBudgetSection,
     deleteBudgetSection,
     listBudgetSections,
     updateBudgetSection,
 } from '../modules/budget-sections/budget-section.service.js'
-import { createCategory } from '../modules/categories/category.service.js'
-import { createSection } from '../modules/sections/section.service.js'
 import {
-    archiveTransaction,
+    createCategory,
+    deleteCategory,
+    updateCategory,
+} from '../modules/categories/category.service.js'
+import { createSection, deleteSection, updateSection } from '../modules/sections/section.service.js'
+import { getOrCreateUserProfile } from '../modules/auth/auth.service.js'
+import {
     createTransaction,
+    deleteTransaction,
     updateTransaction,
 } from '../modules/transactions/transaction.service.js'
 import type { AuthUser } from '../types/app.js'
@@ -91,6 +102,227 @@ describe('PostgreSQL persistence and domain integration', () => {
         ).toBeNull()
     })
 
+    it('provisions protected default classification records exactly once', async () => {
+        const [profile, concurrentProfile] = await Promise.all([
+            getOrCreateUserProfile(userOne),
+            getOrCreateUserProfile(userOne),
+        ])
+        expect(concurrentProfile.id).toBe(profile.id)
+
+        const sections = await prisma.section.findMany({
+            where: { userProfileId: profile.id },
+            include: { categories: true },
+        })
+        const otherSections = sections.filter((section) => section.systemKey === 'OTHER')
+        expect(otherSections).toHaveLength(1)
+        expect(otherSections[0]?.name).toBe('Other')
+
+        const uncategorized = await prisma.category.findMany({
+            where: { userProfileId: profile.id, systemKey: 'UNCATEGORIZED' },
+        })
+        expect(uncategorized).toHaveLength(1)
+        expect(uncategorized[0]).toMatchObject({
+            name: 'Uncategorized',
+            icon: 'coins',
+            sectionId: otherSections[0]?.id,
+        })
+
+        await expect(
+            updateSection(userOne, otherSections[0]!.id, { name: 'Renamed' }),
+        ).rejects.toMatchObject({ statusCode: 409 } satisfies Partial<AppError>)
+        await expect(deleteSection(userOne, otherSections[0]!.id)).rejects.toMatchObject({
+            statusCode: 409,
+        } satisfies Partial<AppError>)
+        await expect(
+            updateCategory(userOne, uncategorized[0]!.id, { sectionId: otherSections[0]!.id }),
+        ).rejects.toMatchObject({ statusCode: 409 } satisfies Partial<AppError>)
+        await expect(deleteCategory(userOne, uncategorized[0]!.id)).rejects.toMatchObject({
+            statusCode: 409,
+        } satisfies Partial<AppError>)
+    })
+
+    it('deletes only zero-balance accounts and keeps transactions with null account references', async () => {
+        const account = await createAccount(userOne, {
+            name: 'Zero balance',
+            color: 'primary',
+            icon: 'wallet',
+        })
+        await createTransaction(userOne, {
+            type: 'INCOME',
+            amount: 25,
+            date: '2026-11-02',
+            accountId: account.id,
+            note: null,
+        })
+        const expense = await createTransaction(userOne, {
+            type: 'EXPENSE',
+            amount: 25,
+            date: '2026-11-03',
+            accountId: account.id,
+            categoryId: null,
+            merchant: null,
+            note: null,
+        })
+        expect((await getAccountById(userOne, account.id)).currentBalance).toBe(0)
+
+        const deleted = await deleteAccount(userOne, account.id)
+        expect(deleted.currentBalance).toBe(0)
+        expect(await prisma.account.findUnique({ where: { id: account.id } })).toBeNull()
+        expect(await prisma.transaction.findUnique({ where: { id: expense.id } })).toMatchObject({
+            accountId: null,
+            type: 'EXPENSE',
+        })
+
+        const summary = await getMonthlySummary(userOne, { month: '2026-11' })
+        expect(summary.totals).toMatchObject({
+            incomeTotal: 25,
+            expenseTotal: 25,
+            transactionCount: 2,
+        })
+
+        const nonzero = await createAccount(userOne, {
+            name: 'Nonzero balance',
+            currentBalance: -0.01,
+            color: 'secondary',
+            icon: 'wallet',
+        })
+        await expect(deleteAccount(userOne, nonzero.id)).rejects.toMatchObject({
+            statusCode: 409,
+        } satisfies Partial<AppError>)
+        expect(await prisma.account.findUnique({ where: { id: nonzero.id } })).not.toBeNull()
+    })
+
+    it('moves section categories into Other with deterministic names and preserved references', async () => {
+        const profile = await getOrCreateUserProfile(userOne)
+        const otherSection = await prisma.section.findFirst({
+            where: { userProfileId: profile.id, systemKey: 'OTHER' },
+        })
+        if (!otherSection) throw new Error('Missing default Other section')
+
+        const sourceSection = await createSection(userOne, {
+            name: 'Food',
+            color: 'success',
+        })
+        await createCategory(userOne, {
+            name: 'Groceries',
+            icon: 'shopping-cart',
+            sectionId: otherSection.id,
+        })
+        const groceries = await createCategory(userOne, {
+            name: 'Groceries',
+            icon: 'shopping-cart',
+            sectionId: sourceSection.id,
+        })
+        const account = await createAccount(userOne, {
+            name: 'Section delete account',
+            color: 'primary',
+            icon: 'wallet',
+        })
+        const budgetSection = await createBudgetSection(userOne, {
+            name: 'November',
+            month: '2026-11',
+        })
+        await createBudget(userOne, {
+            categoryId: groceries.id,
+            budgetSectionId: budgetSection.id,
+            month: '2026-11',
+            amount: 100,
+        })
+        const transaction = await createTransaction(userOne, {
+            type: 'EXPENSE',
+            amount: 10,
+            date: '2026-11-04',
+            accountId: account.id,
+            categoryId: groceries.id,
+            merchant: null,
+            note: null,
+        })
+
+        await deleteSection(userOne, sourceSection.id)
+
+        expect(await prisma.section.findUnique({ where: { id: sourceSection.id } })).toBeNull()
+        expect(await prisma.category.findUnique({ where: { id: groceries.id } })).toMatchObject({
+            name: 'Groceries (2)',
+            sectionId: otherSection.id,
+        })
+        expect(
+            await prisma.transaction.findUnique({ where: { id: transaction.id } }),
+        ).toMatchObject({ categoryId: groceries.id })
+        expect(await prisma.budget.count({ where: { categoryId: groceries.id } })).toBe(1)
+    })
+
+    it('reassigns transactions and deletes budgets when deleting a category', async () => {
+        const profile = await getOrCreateUserProfile(userOne)
+        const defaultCategory = await prisma.category.findFirst({
+            where: { userProfileId: profile.id, systemKey: 'UNCATEGORIZED' },
+        })
+        if (!defaultCategory) throw new Error('Missing default Uncategorized category')
+
+        const section = await createSection(userOne, { name: 'Travel', color: 'info' })
+        const category = await createCategory(userOne, {
+            name: 'Flights',
+            icon: 'plane',
+            sectionId: section.id,
+        })
+        const account = await createAccount(userOne, {
+            name: 'Category delete account',
+            color: 'primary',
+            icon: 'wallet',
+        })
+        const budgetSection = await createBudgetSection(userOne, {
+            name: 'December',
+            month: '2026-12',
+        })
+        await createBudget(userOne, {
+            categoryId: category.id,
+            budgetSectionId: budgetSection.id,
+            month: '2026-12',
+            amount: 200,
+        })
+        const transaction = await createTransaction(userOne, {
+            type: 'EXPENSE',
+            amount: 45,
+            date: '2026-12-05',
+            accountId: account.id,
+            categoryId: category.id,
+            merchant: null,
+            note: null,
+        })
+
+        await deleteCategory(userOne, category.id)
+
+        expect(await prisma.category.findUnique({ where: { id: category.id } })).toBeNull()
+        expect(
+            await prisma.transaction.findUnique({ where: { id: transaction.id } }),
+        ).toMatchObject({ categoryId: defaultCategory.id })
+        expect(await prisma.budget.count({ where: { categoryId: category.id } })).toBe(0)
+    })
+
+    it('releases the category-month budget uniqueness key after permanent deletion', async () => {
+        const section = await createSection(userOne, { name: 'Budget test', color: 'primary' })
+        const category = await createCategory(userOne, {
+            name: 'Household',
+            icon: 'house',
+            sectionId: section.id,
+        })
+        const budgetSection = await createBudgetSection(userOne, {
+            name: 'January',
+            month: '2027-01',
+        })
+        const budgetInput = {
+            categoryId: category.id,
+            budgetSectionId: budgetSection.id,
+            month: '2027-01',
+            amount: 50,
+        }
+        const budget = await createBudget(userOne, budgetInput)
+        await deleteBudget(userOne, budget.id)
+        const replacement = await createBudget(userOne, budgetInput)
+
+        expect(replacement.category.id).toBe(category.id)
+        expect(await prisma.budget.count({ where: { categoryId: category.id } })).toBe(1)
+    })
+
     it('rejects cross-user transaction references before persistence', async () => {
         const accountOne = await createAccount(userOne, {
             name: 'One account',
@@ -116,7 +348,7 @@ describe('PostgreSQL persistence and domain integration', () => {
         expect(await prisma.transaction.count()).toBe(0)
     })
 
-    it('preserves cents, balances, archive behavior, and month boundaries', async () => {
+    it('preserves cents, balances, permanent deletion, and month boundaries', async () => {
         const account = await createAccount(userOne, {
             name: 'Checking',
             currentBalance: 100.1,
@@ -130,7 +362,7 @@ describe('PostgreSQL persistence and domain integration', () => {
             accountId: account.id,
             note: null,
         })
-        const archived = await createTransaction(userOne, {
+        const deleted = await createTransaction(userOne, {
             type: 'EXPENSE',
             amount: 50,
             date: '2026-11-15',
@@ -139,7 +371,7 @@ describe('PostgreSQL persistence and domain integration', () => {
             merchant: null,
             note: null,
         })
-        await archiveTransaction(userOne, archived.id)
+        await deleteTransaction(userOne, deleted.id)
         await createTransaction(userOne, {
             type: 'INCOME',
             amount: 25,
@@ -158,11 +390,7 @@ describe('PostgreSQL persistence and domain integration', () => {
             where: { userProfile: { authUserId: userOne.id } },
             orderBy: { date: 'asc' },
         })
-        expect(stored.map((transaction) => transaction.amount.toString())).toEqual([
-            '0.2',
-            '50',
-            '25',
-        ])
+        expect(stored.map((transaction) => transaction.amount.toString())).toEqual(['0.2', '25'])
     })
 
     it('keeps budget totals scoped to active expenses and categories', async () => {
@@ -197,7 +425,7 @@ describe('PostgreSQL persistence and domain integration', () => {
             note: null,
         })
 
-        const budgets = await listBudgets(userOne, { month: '2026-11', includeArchived: false })
+        const budgets = await listBudgets(userOne, { month: '2026-11' })
         expect(budgets[0]).toMatchObject({
             amount: 100.1,
             spent: 10.1,
@@ -522,13 +750,13 @@ describe('PostgreSQL persistence and domain integration', () => {
         expect(
             (await getMonthlySummary(userOne, { month: '2026-11', recentLimit: 5 })).totals,
         ).toMatchObject({ incomeTotal: 0, expenseTotal: 20, transactionCount: 1 })
-        expect(await listBudgets(userOne, { month: '2026-11', includeArchived: false })).toEqual([
+        expect(await listBudgets(userOne, { month: '2026-11' })).toEqual([
             expect.objectContaining({ spent: 20, transactionCount: 1 }),
         ])
         expect(await prisma.transaction.count({ where: { accountId: account.id } })).toBe(1)
     })
 
-    it('maintains balances across transaction creation, edits, transfers, archive, and restore', async () => {
+    it('maintains balances across transaction creation, edits, transfers, and deletion', async () => {
         const checking = await createAccount(userOne, {
             name: 'Checking',
             currentBalance: 100,
@@ -569,14 +797,14 @@ describe('PostgreSQL persistence and domain integration', () => {
         await updateTransaction(userOne, expense.id, { accountId: other.id })
         await updateTransaction(userOne, expense.id, { merchant: 'Metadata only' })
 
-        expect((await getAccountById(userOne, checking.id)).currentBalance).toBe(110)
+        expect((await getAccountById(userOne, checking.id)).currentBalance).toBe(105)
         expect((await getAccountById(userOne, other.id)).currentBalance).toBe(0)
 
-        await archiveTransaction(userOne, expense.id)
-        await archiveTransaction(userOne, expense.id)
+        await deleteTransaction(userOne, expense.id)
+        await expect(deleteTransaction(userOne, expense.id)).rejects.toMatchObject({
+            statusCode: 404,
+        } satisfies Partial<AppError>)
         expect((await getAccountById(userOne, other.id)).currentBalance).toBe(-5)
-        await updateTransaction(userOne, expense.id, { isArchived: false })
-        expect((await getAccountById(userOne, other.id)).currentBalance).toBe(0)
 
         const transfer = await createTransaction(userOne, {
             type: 'TRANSFER',
@@ -594,12 +822,9 @@ describe('PostgreSQL persistence and domain integration', () => {
         expect((await getAccountById(userOne, checking.id)).currentBalance).toBe(105)
         expect((await getAccountById(userOne, other.id)).currentBalance).toBe(5)
 
-        await archiveTransaction(userOne, transfer.id)
-        expect((await getAccountById(userOne, checking.id)).currentBalance).toBe(110)
-        expect((await getAccountById(userOne, other.id)).currentBalance).toBe(0)
-        await updateTransaction(userOne, transfer.id, { isArchived: false })
+        await deleteTransaction(userOne, transfer.id)
         expect((await getAccountById(userOne, checking.id)).currentBalance).toBe(105)
-        expect((await getAccountById(userOne, other.id)).currentBalance).toBe(5)
+        expect((await getAccountById(userOne, other.id)).currentBalance).toBe(-5)
         expect(await prisma.transaction.findUnique({ where: { id: income.id } })).not.toBeNull()
     })
 

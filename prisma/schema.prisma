@@ -36,13 +36,18 @@ model Section {
   userProfile   UserProfile @relation(fields: [userProfileId], references: [id], onDelete: Cascade)
   name          String
   color         String
-  isArchived    Boolean     @default(false)
+  systemKey     SystemSectionKey?
   categories    Category[]
   createdAt     DateTime    @default(now())
   updatedAt     DateTime    @updatedAt
 
   @@unique([userProfileId, name])
+  @@unique([userProfileId, systemKey])
   @@index([userProfileId])
+}
+
+enum SystemSectionKey {
+  OTHER
 }
 
 model Category {
@@ -50,18 +55,23 @@ model Category {
   userProfileId String
   userProfile   UserProfile   @relation(fields: [userProfileId], references: [id], onDelete: Cascade)
   sectionId     String
-  section       Section       @relation(fields: [sectionId], references: [id], onDelete: Cascade)
+  section       Section       @relation(fields: [sectionId], references: [id], onDelete: Restrict)
   name          String
   icon          String
-  isArchived    Boolean       @default(false)
+  systemKey     SystemCategoryKey?
   transactions  Transaction[]
   budgets       Budget[]
   createdAt     DateTime      @default(now())
   updatedAt     DateTime      @updatedAt
 
   @@unique([userProfileId, sectionId, name])
+  @@unique([userProfileId, systemKey])
   @@index([userProfileId])
   @@index([sectionId])
+}
+
+enum SystemCategoryKey {
+  UNCATEGORIZED
 }
 
 model Account {
@@ -79,8 +89,6 @@ model Account {
 
   color String
   icon  String
-
-  isArchived Boolean @default(false)
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -101,24 +109,22 @@ model Transaction {
   userProfile   UserProfile @relation(fields: [userProfileId], references: [id], onDelete: Cascade)
 
   accountId String?
-  account   Account? @relation("AccountTransactions", fields: [accountId], references: [id])
+  account   Account? @relation("AccountTransactions", fields: [accountId], references: [id], onDelete: SetNull)
 
   fromAccountId String?
-  fromAccount   Account? @relation("TransferFromAccount", fields: [fromAccountId], references: [id])
+  fromAccount   Account? @relation("TransferFromAccount", fields: [fromAccountId], references: [id], onDelete: SetNull)
 
   toAccountId String?
-  toAccount   Account? @relation("TransferToAccount", fields: [toAccountId], references: [id])
+  toAccount   Account? @relation("TransferToAccount", fields: [toAccountId], references: [id], onDelete: SetNull)
 
   categoryId String?
-  category   Category? @relation(fields: [categoryId], references: [id])
+  category   Category? @relation(fields: [categoryId], references: [id], onDelete: Restrict)
 
   type     TransactionType
   amount   Decimal         @db.Decimal(12, 2)
   date     DateTime
   merchant String?
   note     String?
-
-  isArchived Boolean @default(false)
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -144,8 +150,6 @@ model Budget {
   budgetSectionId String
   budgetSection   BudgetSection @relation(fields: [budgetSectionId, userProfileId, month], references: [id, userProfileId, month], onDelete: Restrict)
   amount          Decimal       @db.Decimal(12, 2)
-
-  isArchived Boolean @default(false)
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt

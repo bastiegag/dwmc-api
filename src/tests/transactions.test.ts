@@ -29,13 +29,15 @@ vi.mock('../db/prisma.js', () => ({
         $queryRaw: vi.fn(),
         $transaction: vi.fn(),
         userProfile: { upsert: vi.fn() },
+        section: { upsert: vi.fn() },
         account: { findFirst: vi.fn(), findMany: vi.fn(), update: vi.fn() },
-        category: { findFirst: vi.fn() },
+        category: { upsert: vi.fn(), findFirst: vi.fn() },
         transaction: {
             findMany: vi.fn(),
             findFirst: vi.fn(),
             create: vi.fn(),
             update: vi.fn(),
+            delete: vi.fn(),
             count: vi.fn(),
             aggregate: vi.fn(),
             groupBy: vi.fn(),
@@ -75,6 +77,8 @@ const expectTransactionListEnvelope = (body: MetaBody<any[]>) => {
 const configurePrismaMocks = () => {
     ;(prisma.$transaction as any).mockImplementation(async (operation: any) => operation(prisma))
     ;(prisma.$queryRaw as any).mockResolvedValue([])
+    ;(prisma.section.upsert as any).mockResolvedValue({ id: 'default-other' })
+    ;(prisma.category.upsert as any).mockResolvedValue({})
     ;(prisma.userProfile.upsert as any).mockImplementation(
         async ({ where, create, update }: any) => {
             const existing = profilesByAuthUserId.get(where.authUserId)
@@ -130,8 +134,6 @@ const configurePrismaMocks = () => {
     })
     ;(prisma.transaction.findMany as any).mockImplementation(async ({ where, skip, take }: any) => {
         let result = transactions.filter((t) => t.userProfileId === where.userProfileId)
-        if (where.isArchived !== undefined)
-            result = result.filter((t) => t.isArchived === where.isArchived)
         if (where.type) result = result.filter((t) => t.type === where.type)
         if (where.accountId) result = result.filter((t) => t.accountId === where.accountId)
         if (where.categoryId) result = result.filter((t) => t.categoryId === where.categoryId)
@@ -149,7 +151,6 @@ const configurePrismaMocks = () => {
         return transactions.filter(
             (t) =>
                 t.userProfileId === where.userProfileId &&
-                (where.isArchived === undefined ? true : t.isArchived === where.isArchived) &&
                 (where.type ? t.type === where.type : true) &&
                 (where.accountId ? t.accountId === where.accountId : true) &&
                 (where.categoryId ? t.categoryId === where.categoryId : true) &&
@@ -178,7 +179,6 @@ const configurePrismaMocks = () => {
             fromAccountId: data.fromAccountId ?? null,
             toAccountId: data.toAccountId ?? null,
             categoryId: data.categoryId ?? null,
-            isArchived: false,
             createdAt: now,
             updatedAt: now,
             account: data.accountId
@@ -207,10 +207,16 @@ const configurePrismaMocks = () => {
         transactions[idx] = next
         return clone(next)
     })
-    ;(prisma.transaction.aggregate as any).mockImplementation(async ({ _sum, where }: any) => {
-        const list = transactions.filter(
-            (t) => t.userProfileId === where.userProfileId && !t.isArchived,
+    ;(prisma.transaction.delete as any).mockImplementation(async ({ where }: any) => {
+        const index = transactions.findIndex(
+            (transaction) =>
+                transaction.id === where.id && transaction.userProfileId === where.userProfileId,
         )
+        if (index < 0) throw new Error('Not found')
+        return clone(transactions.splice(index, 1)[0])
+    })
+    ;(prisma.transaction.aggregate as any).mockImplementation(async ({ _sum, where }: any) => {
+        const list = transactions.filter((t) => t.userProfileId === where.userProfileId)
         let filtered = list
         if (where.type) filtered = filtered.filter((t) => t.type === where.type)
         if (where.accountId) filtered = filtered.filter((t) => t.accountId === where.accountId)
@@ -223,7 +229,7 @@ const configurePrismaMocks = () => {
     })
     ;(prisma.transaction.groupBy as any).mockImplementation(async ({ where }: any) => {
         const filtered = transactions.filter((t) => {
-            if (t.userProfileId !== where.userProfileId || t.isArchived !== false) return false
+            if (t.userProfileId !== where.userProfileId) return false
             return where.OR?.some(
                 (condition: any) =>
                     (condition.accountId?.in && condition.accountId.in.includes(t.accountId)) ||
@@ -316,7 +322,6 @@ describe('Transactions API', () => {
             goal: null,
             color: '#000',
             icon: 'i',
-            isArchived: false,
         }
         accounts.push(acc)
 
@@ -344,7 +349,6 @@ describe('Transactions API', () => {
             goal: null,
             color: '#000',
             icon: 'i',
-            isArchived: false,
         }
         accounts.push(a)
 
@@ -362,27 +366,11 @@ describe('Transactions API', () => {
         expect(res.status).toBe(404)
     })
 
-    it('Creating a transaction rejects archived accounts', async () => {
-        accounts.push({
-            id: 'archived-account',
-            userProfileId: 'profile-auth-user-1',
-            name: 'Archived',
-            currentBalance: 0,
-            goal: null,
-            color: '#000',
-            icon: 'i',
-            isArchived: true,
-        })
-
-        const res = await app.request('/api/v1/transactions', {
-            method: 'POST',
+    it('rejects the removed transaction archive payload field', async () => {
+        const res = await app.request('/api/v1/transactions/missing', {
+            method: 'PATCH',
             headers: { ...authHeader(TOKEN_USER_1), 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-                type: 'EXPENSE',
-                amount: 10,
-                date: '2026-06-01',
-                accountId: 'archived-account',
-            }),
+            body: JSON.stringify({ isArchived: true }),
         })
 
         expect(res.status).toBe(422)
@@ -399,7 +387,6 @@ describe('Transactions API', () => {
             toAccountId: 'to-account',
             accountId: null,
             categoryId: null,
-            isArchived: false,
             createdAt: new Date(),
             updatedAt: new Date(),
         })
@@ -422,7 +409,6 @@ describe('Transactions API', () => {
             goal: null,
             color: '#000',
             icon: 'i',
-            isArchived: false,
         })
         transactions.push({
             id: 'amount-edit',
@@ -432,7 +418,6 @@ describe('Transactions API', () => {
             date: '2026-06-01',
             accountId: 'balance-account',
             categoryId: null,
-            isArchived: false,
             createdAt: new Date(),
             updatedAt: new Date(),
         })
@@ -461,7 +446,6 @@ describe('Transactions API', () => {
                 goal: null,
                 color: '#000',
                 icon: 'i',
-                isArchived: false,
             },
             {
                 id: 'new-account',
@@ -471,7 +455,6 @@ describe('Transactions API', () => {
                 goal: null,
                 color: '#000',
                 icon: 'i',
-                isArchived: false,
             },
         )
         transactions.push({
@@ -482,7 +465,6 @@ describe('Transactions API', () => {
             date: '2026-06-01',
             accountId: 'old-account',
             categoryId: null,
-            isArchived: false,
             createdAt: new Date(),
             updatedAt: new Date(),
         })
@@ -511,7 +493,6 @@ describe('Transactions API', () => {
             goal: null,
             color: '#000',
             icon: 'i',
-            isArchived: false,
         })
         transactions.push({
             id: 'type-edit',
@@ -521,7 +502,6 @@ describe('Transactions API', () => {
             date: '2026-06-01',
             accountId: 'type-account',
             categoryId: 'category-1',
-            isArchived: false,
             createdAt: new Date(),
             updatedAt: new Date(),
         })
@@ -549,7 +529,6 @@ describe('Transactions API', () => {
                 goal: null,
                 color: '#000',
                 icon: 'i',
-                isArchived: false,
             })
         }
         transactions.push({
@@ -562,7 +541,6 @@ describe('Transactions API', () => {
             fromAccountId: 'from-old',
             toAccountId: 'to-old',
             categoryId: null,
-            isArchived: false,
             createdAt: new Date(),
             updatedAt: new Date(),
         })
@@ -594,7 +572,6 @@ describe('Transactions API', () => {
             date: '2026-05-31T00:00:00.000Z',
             accountId: 'account-1',
             categoryId: null,
-            isArchived: false,
             createdAt: new Date(),
             updatedAt: new Date(),
         })
@@ -649,7 +626,7 @@ describe('Transactions API', () => {
         expect(res.status).toBe(422)
     })
 
-    it('Listing excludes archived by default and includeArchived=true includes archived', async () => {
+    it('lists every transaction and rejects the removed includeArchived filter', async () => {
         // create account for user1
         const acc = {
             id: 'acct-1',
@@ -659,11 +636,10 @@ describe('Transactions API', () => {
             goal: null,
             color: '#000',
             icon: 'i',
-            isArchived: false,
         }
         accounts.push(acc)
 
-        // create two tx, one archived
+        // All persisted transactions are active.
         transactions.push({
             id: 't1',
             userProfileId: acc.userProfileId,
@@ -671,7 +647,6 @@ describe('Transactions API', () => {
             amount: 5,
             date: '2026-06-01',
             accountId: acc.id,
-            isArchived: false,
             createdAt: new Date(),
             updatedAt: new Date(),
         })
@@ -682,7 +657,6 @@ describe('Transactions API', () => {
             amount: 7,
             date: '2026-06-02',
             accountId: acc.id,
-            isArchived: true,
             createdAt: new Date(),
             updatedAt: new Date(),
         })
@@ -693,16 +667,13 @@ describe('Transactions API', () => {
         expect(res1.status).toBe(200)
         const body1 = (await res1.json()) as MetaBody<any[]>
         expectTransactionListEnvelope(body1)
-        expect(body1.data).toHaveLength(1)
-        expect(body1.meta).toMatchObject({ page: 1, pageSize: 25, total: 1, totalPages: 1 })
+        expect(body1.data).toHaveLength(2)
+        expect(body1.meta).toMatchObject({ page: 1, pageSize: 25, total: 2, totalPages: 1 })
 
         const res2 = await app.request('/api/v1/transactions?includeArchived=true', {
             headers: authHeader(TOKEN_USER_1),
         })
-        expect(res2.status).toBe(200)
-        const body2 = (await res2.json()) as MetaBody<any[]>
-        expectTransactionListEnvelope(body2)
-        expect(body2.data).toHaveLength(2)
+        expect(res2.status).toBe(422)
     })
 
     it('Filtering by type and accountId works and pagination meta returned', async () => {
@@ -714,7 +685,6 @@ describe('Transactions API', () => {
             goal: null,
             color: '#000',
             icon: 'i',
-            isArchived: false,
         }
         accounts.push(acc)
         // create multiple
@@ -726,7 +696,6 @@ describe('Transactions API', () => {
                 amount: 10,
                 date: `2026-06-${String(30 - i).padStart(2, '0')}`,
                 accountId: acc.id,
-                isArchived: false,
                 createdAt: new Date(),
                 updatedAt: new Date(),
             })
@@ -754,7 +723,6 @@ describe('Transactions API', () => {
             goal: null,
             color: '#000',
             icon: 'i',
-            isArchived: false,
         }
         const acc2 = {
             id: 'acct-u2',
@@ -764,7 +732,6 @@ describe('Transactions API', () => {
             goal: null,
             color: '#000',
             icon: 'i',
-            isArchived: false,
         }
         accounts.push(acc1, acc2)
 
@@ -794,7 +761,7 @@ describe('Transactions API', () => {
         expect(getRes.status).toBe(404)
     })
 
-    it('Archive (DELETE) sets isArchived true and excluded from balance', async () => {
+    it('DELETE permanently removes a transaction and reverses its balance effect once', async () => {
         const acc = {
             id: 'acct-b',
             userProfileId: 'profile-auth-user-1',
@@ -803,7 +770,6 @@ describe('Transactions API', () => {
             goal: null,
             color: '#000',
             icon: 'i',
-            isArchived: false,
         }
         accounts.push(acc)
         const tx = {
@@ -813,7 +779,6 @@ describe('Transactions API', () => {
             amount: 50,
             date: '2026-06-01',
             accountId: acc.id,
-            isArchived: false,
             createdAt: new Date(),
             updatedAt: new Date(),
         }
@@ -824,6 +789,7 @@ describe('Transactions API', () => {
             headers: authHeader(TOKEN_USER_1),
         })
         expect(del.status).toBe(200)
+        expect(transactions.some((transaction) => transaction.id === tx.id)).toBe(false)
 
         const list = await app.request('/api/v1/transactions', {
             headers: authHeader(TOKEN_USER_1),
@@ -831,11 +797,20 @@ describe('Transactions API', () => {
         const listBody = (await list.json()) as any
         expect(listBody.data.find((t: any) => t.id === tx.id)).toBeUndefined()
 
-        // Archiving the expense restores the account's stored balance.
         const accRes = await app.request('/api/v1/accounts/' + acc.id, {
             headers: authHeader(TOKEN_USER_1),
         })
         const accBody = (await accRes.json()) as any
         expect(accBody.data.currentBalance).toBe(100)
+
+        const repeatedDelete = await app.request('/api/v1/transactions/' + tx.id, {
+            method: 'DELETE',
+            headers: authHeader(TOKEN_USER_1),
+        })
+        expect(repeatedDelete.status).toBe(404)
+        const repeatedBalance = await app.request('/api/v1/accounts/' + acc.id, {
+            headers: authHeader(TOKEN_USER_1),
+        })
+        expect(((await repeatedBalance.json()) as any).data.currentBalance).toBe(100)
     })
 })

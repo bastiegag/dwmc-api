@@ -8,7 +8,6 @@ export const findTransactionsForMonth = async (
     return prisma.transaction.findMany({
         where: {
             userProfileId,
-            isArchived: false,
             date: { gte: new Date(startIso), lt: new Date(nextMonthStartIso) },
         },
         include: {
@@ -38,7 +37,6 @@ export const findRecentTransactionsForMonth = async (
     return prisma.transaction.findMany({
         where: {
             userProfileId,
-            isArchived: false,
             date: { gte: new Date(startIso), lt: new Date(nextMonthStartIso) },
         },
         include: {

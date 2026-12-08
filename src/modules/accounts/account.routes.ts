@@ -10,8 +10,8 @@ import {
     updateAccountSchema,
 } from './account.schema.js'
 import {
-    archiveAccount,
     createAccount,
+    deleteAccount,
     getAccountById,
     listAccounts,
     updateAccount,
@@ -21,8 +21,8 @@ const accountRoutes = new Hono<AppBindings>()
 
 accountRoutes.get('/', authMiddleware, async (c) => {
     const authUser = c.get('authUser')
-    const query = parseOrThrow(getAccountsQuerySchema, c.req.query())
-    const accounts = await listAccounts(authUser, query)
+    parseOrThrow(getAccountsQuerySchema, c.req.query())
+    const accounts = await listAccounts(authUser)
     return c.json(successResponse(accounts))
 })
 
@@ -51,7 +51,7 @@ accountRoutes.patch('/:id', authMiddleware, async (c) => {
 accountRoutes.delete('/:id', authMiddleware, async (c) => {
     const authUser = c.get('authUser')
     const params = parseOrThrow(accountParamsSchema, c.req.param())
-    const account = await archiveAccount(authUser, params.id)
+    const account = await deleteAccount(authUser, params.id)
     return c.json(successResponse(account))
 })
 

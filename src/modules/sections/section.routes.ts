@@ -10,8 +10,8 @@ import {
     updateSectionSchema,
 } from './section.schema.js'
 import {
-    archiveSection,
     createSection,
+    deleteSection,
     getSectionById,
     listSections,
     updateSection,
@@ -60,7 +60,7 @@ sectionRoutes.delete('/:id', authMiddleware, async (c) => {
     const authUser = c.get('authUser')
     const params = parseOrThrow(sectionParamsSchema, c.req.param())
 
-    const section = await archiveSection(authUser, params.id)
+    const section = await deleteSection(authUser, params.id)
     return c.json(successResponse(section))
 })
 

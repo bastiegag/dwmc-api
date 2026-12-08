@@ -14,7 +14,7 @@ import {
     getTransactionById,
     listTransactions,
     updateTransaction,
-    archiveTransaction,
+    deleteTransaction,
 } from './transaction.service.js'
 
 const transactionRoutes = new Hono<AppBindings>()
@@ -52,7 +52,7 @@ transactionRoutes.patch('/:id', authMiddleware, async (c) => {
 transactionRoutes.delete('/:id', authMiddleware, async (c) => {
     const authUser = c.get('authUser')
     const params = parseOrThrow(transactionParamsSchema, c.req.param())
-    const tx = await archiveTransaction(authUser, params.id)
+    const tx = await deleteTransaction(authUser, params.id)
     return c.json(successResponse(tx))
 })
 

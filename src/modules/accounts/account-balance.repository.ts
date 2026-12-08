@@ -22,3 +22,22 @@ export const lockAccountsForBalanceMutation = async (
         FOR UPDATE
     `
 }
+
+export const lockTransactionsReferencingAccount = async (
+    tx: Prisma.TransactionClient,
+    userProfileId: string,
+    accountId: string,
+) => {
+    await tx.$queryRaw`
+        SELECT "id"
+        FROM "Transaction"
+        WHERE "userProfileId" = ${userProfileId}
+          AND (
+            "accountId" = ${accountId}
+            OR "fromAccountId" = ${accountId}
+            OR "toAccountId" = ${accountId}
+          )
+        ORDER BY "id"
+        FOR UPDATE
+    `
+}

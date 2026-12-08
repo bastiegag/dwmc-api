@@ -1,9 +1,10 @@
+import type { Category, Section } from '@prisma/client'
 import type { AuthUser } from '../../types/app.js'
 import { AppError } from '../../shared/errors/AppError.js'
 import { getOrCreateUserProfile } from '../auth/auth.service.js'
 import {
-    archiveSectionWithCategoriesForUser,
     createForUser,
+    deleteAndMoveCategoriesForUser,
     findByIdForUser,
     findDuplicateByName,
     findManyByUserProfileId,
@@ -15,16 +16,29 @@ import type {
     UpdateSectionInput,
 } from './section.schema.js'
 
+const serializeCategory = ({ systemKey, ...category }: Category) => ({
+    ...category,
+    isSystem: systemKey !== null,
+})
+
+const serializeSection = (section: Section & { categories?: Category[] }) => {
+    const { systemKey, categories, ...fields } = section
+    return {
+        ...fields,
+        isSystem: systemKey !== null,
+        ...(categories !== undefined ? { categories: categories.map(serializeCategory) } : {}),
+    }
+}
+
 export const listSections = async (authUser: AuthUser, query: GetSectionsQueryInput) => {
     const profile = await getOrCreateUserProfile(authUser)
-
-    return findManyByUserProfileId(profile.id, {
-        includeArchived: query.includeArchived,
+    const result = await findManyByUserProfileId(profile.id, {
         includeCategories: query.includeCategories,
-        includeCategoryArchived: query.includeArchived,
         cursor: query.cursor,
         limit: query.limit,
     })
+
+    return { ...result, items: result.items.map(serializeSection) }
 }
 
 export const createSection = async (authUser: AuthUser, input: CreateSectionInput) => {
@@ -35,7 +49,7 @@ export const createSection = async (authUser: AuthUser, input: CreateSectionInpu
         throw new AppError('CONFLICT', 'Section name already exists', 409)
     }
 
-    return createForUser(profile.id, input)
+    return serializeSection(await createForUser(profile.id, input))
 }
 
 export const getSectionById = async (
@@ -50,7 +64,7 @@ export const getSectionById = async (
         throw new AppError('NOT_FOUND', 'Section not found', 404)
     }
 
-    return section
+    return serializeSection(section)
 }
 
 export const updateSection = async (authUser: AuthUser, id: string, input: UpdateSectionInput) => {
@@ -59,6 +73,9 @@ export const updateSection = async (authUser: AuthUser, id: string, input: Updat
     const existing = await findByIdForUser(id, profile.id)
     if (!existing) {
         throw new AppError('NOT_FOUND', 'Section not found', 404)
+    }
+    if (existing.systemKey !== null) {
+        throw new AppError('CONFLICT', 'The default section cannot be modified', 409)
     }
 
     if (input.name) {
@@ -73,21 +90,23 @@ export const updateSection = async (authUser: AuthUser, id: string, input: Updat
         throw new AppError('NOT_FOUND', 'Section not found', 404)
     }
 
-    return updated
+    return serializeSection(updated)
 }
 
-export const archiveSection = async (authUser: AuthUser, id: string) => {
+export const deleteSection = async (authUser: AuthUser, id: string) => {
     const profile = await getOrCreateUserProfile(authUser)
-
     const existing = await findByIdForUser(id, profile.id)
     if (!existing) {
         throw new AppError('NOT_FOUND', 'Section not found', 404)
     }
+    if (existing.systemKey !== null) {
+        throw new AppError('CONFLICT', 'The default section cannot be deleted', 409)
+    }
 
-    const archived = await archiveSectionWithCategoriesForUser(id, profile.id)
-    if (!archived) {
+    const deleted = await deleteAndMoveCategoriesForUser(id, profile.id)
+    if (!deleted) {
         throw new AppError('NOT_FOUND', 'Section not found', 404)
     }
 
-    return archived
+    return serializeSection(deleted)
 }

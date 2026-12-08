@@ -3,15 +3,9 @@ import { prisma } from '../../db/prisma.js'
 
 type AccountQueryClient = PrismaClient | Prisma.TransactionClient
 
-export const findManyByUserProfileId = async (
-    userProfileId: string,
-    options: { includeArchived: boolean },
-) => {
+export const findManyByUserProfileId = async (userProfileId: string) => {
     return prisma.account.findMany({
-        where: {
-            userProfileId,
-            ...(options.includeArchived ? {} : { isArchived: false }),
-        },
+        where: { userProfileId },
         orderBy: { name: 'asc' },
     })
 }
@@ -67,9 +61,10 @@ export const updateForUser = async (
     id: string,
     userProfileId: string,
     data: Prisma.AccountUpdateInput,
+    db: AccountQueryClient = prisma,
 ) => {
     try {
-        return await prisma.account.update({
+        return await db.account.update({
             where: { id, userProfileId },
             data,
         })
@@ -81,11 +76,14 @@ export const updateForUser = async (
     }
 }
 
-export const archiveForUser = async (id: string, userProfileId: string) => {
+export const deleteForUser = async (
+    id: string,
+    userProfileId: string,
+    db: AccountQueryClient = prisma,
+) => {
     try {
-        return await prisma.account.update({
+        return await db.account.delete({
             where: { id, userProfileId },
-            data: { isArchived: true },
         })
     } catch (e) {
         if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2025') {
@@ -99,8 +97,9 @@ export const findDuplicateByName = async (
     userProfileId: string,
     name: string,
     excludeId?: string,
+    db: AccountQueryClient = prisma,
 ) => {
-    return prisma.account.findFirst({
+    return db.account.findFirst({
         where: {
             userProfileId,
             name,
