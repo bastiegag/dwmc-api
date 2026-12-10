@@ -21,7 +21,10 @@ import {
     lockAccountsForBalanceMutation,
     runAccountBalanceTransaction,
 } from '../accounts/account-balance.repository.js'
-import { findByIdForUser as findCategoryByIdForUser } from '../categories/category.repository.js'
+import {
+    findByIdForUser as findCategoryByIdForUser,
+    findUncategorizedForUser,
+} from '../categories/category.repository.js'
 import { toCents } from '../../shared/money/decimal.js'
 import type { TransactionWithRelations } from './transaction.repository.js'
 import type {
@@ -108,6 +111,7 @@ const ensurePositiveAmount = (amount: number) => {
 const applyCreateRelationFields = (
     data: Prisma.TransactionUncheckedCreateInput,
     input: CreateTransactionInput,
+    categoryId: string | null,
 ) => {
     if (input.type === 'TRANSFER') {
         data.fromAccountId = input.fromAccountId
@@ -118,7 +122,7 @@ const applyCreateRelationFields = (
     }
 
     data.accountId = input.accountId ?? null
-    data.categoryId = 'categoryId' in input ? (input.categoryId ?? null) : null
+    data.categoryId = categoryId
     data.fromAccountId = null
     data.toAccountId = null
 }
@@ -127,6 +131,7 @@ const getUpdatedRelationFields = (
     input: UpdateTransactionInput,
     existing: TransactionWithRelations,
     resultingType: TransactionKind,
+    categoryId: string | null,
 ): Pick<
     Prisma.TransactionUncheckedUpdateInput,
     'accountId' | 'fromAccountId' | 'toAccountId' | 'categoryId'
@@ -161,7 +166,7 @@ const getUpdatedRelationFields = (
             accountId,
             fromAccountId: null,
             toAccountId: null,
-            categoryId: input.categoryId !== undefined ? input.categoryId : existing.categoryId,
+            categoryId,
         }
     }
 
@@ -284,6 +289,7 @@ export const createTransaction = async (authUser: AuthUser, input: CreateTransac
             accountIds.filter((id): id is string => Boolean(id)),
         )
 
+        let categoryId: string | null = null
         if (input.type === 'INCOME' || input.type === 'EXPENSE') {
             if (!input.accountId)
                 throw new AppError(
@@ -292,11 +298,13 @@ export const createTransaction = async (authUser: AuthUser, input: CreateTransac
                     422,
                 )
             await ensureAccountOwned(input.accountId, profile.id, tx)
-            if (input.categoryId) await ensureCategoryOwned(input.categoryId, profile.id, tx)
+            const category =
+                'categoryId' in input && input.categoryId !== null && input.categoryId !== undefined
+                    ? await ensureCategoryOwned(input.categoryId, profile.id, tx)
+                    : await findUncategorizedForUser(profile.id, tx)
+            categoryId = category?.id ?? null
             ensurePositiveAmount(input.amount)
-        }
-
-        if (input.type === 'TRANSFER') {
+        } else if (input.type === 'TRANSFER') {
             if (!input.fromAccountId || !input.toAccountId)
                 throw new AppError(
                     'VALIDATION_ERROR',
@@ -319,7 +327,7 @@ export const createTransaction = async (authUser: AuthUser, input: CreateTransac
             userProfileId: profile.id,
         }
 
-        applyCreateRelationFields(data, input)
+        applyCreateRelationFields(data, input, categoryId)
 
         const created = await createForUser(profile.id, data, tx)
         await applyTransactionBalanceChange(tx, profile.id, null, created)
@@ -353,7 +361,21 @@ export const updateTransaction = async (
             ...(input.note !== undefined ? { note: input.note } : {}),
         }
 
-        const relationFields = getUpdatedRelationFields(input, existing, resultingType)
+        let categoryId: string | null = null
+        if (resultingType === 'INCOME' || resultingType === 'EXPENSE') {
+            if (input.categoryId === null) {
+                categoryId = (await findUncategorizedForUser(profile.id, tx)).id
+            } else if (typeof input.categoryId === 'string') {
+                categoryId =
+                    (await ensureCategoryOwned(input.categoryId, profile.id, tx))?.id ?? null
+            } else if (existing.categoryId) {
+                categoryId = existing.categoryId
+            } else {
+                categoryId = (await findUncategorizedForUser(profile.id, tx)).id
+            }
+        }
+
+        const relationFields = getUpdatedRelationFields(input, existing, resultingType, categoryId)
         Object.assign(data, relationFields)
 
         if (existing.type !== resultingType) {
@@ -400,10 +422,6 @@ export const updateTransaction = async (
         if (typeof input.toAccountId === 'string') {
             await ensureAccountOwned(input.toAccountId, profile.id, tx)
         }
-        if (typeof input.categoryId === 'string') {
-            await ensureCategoryOwned(input.categoryId, profile.id, tx)
-        }
-
         const amountToCheck = input.amount !== undefined ? input.amount : Number(existing.amount)
         ensurePositiveAmount(amountToCheck)
 

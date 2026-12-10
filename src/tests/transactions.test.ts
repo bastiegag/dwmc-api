@@ -127,6 +127,16 @@ const configurePrismaMocks = () => {
         return clone(next)
     })
     ;(prisma.category.findFirst as any).mockImplementation(async ({ where }: any) => {
+        if (where.systemKey === 'UNCATEGORIZED') {
+            return clone({
+                id: `default-uncategorized-${where.userProfileId}`,
+                userProfileId: where.userProfileId,
+                sectionId: 'default-other',
+                name: 'Uncategorized',
+                icon: 'coins',
+                systemKey: 'UNCATEGORIZED',
+            })
+        }
         return clone(
             categories.find((c) => c.id === where.id && c.userProfileId === where.userProfileId) ??
                 null,
@@ -364,6 +374,251 @@ describe('Transactions API', () => {
         })
 
         expect(res.status).toBe(404)
+    })
+
+    it('assigns Uncategorized when creating income or expense without a category', async () => {
+        accounts.push({
+            id: 'default-category-account',
+            userProfileId: 'profile-auth-user-1',
+            name: 'Default category account',
+            currentBalance: 0,
+            goal: null,
+            color: '#000',
+            icon: 'i',
+        })
+
+        for (const type of ['INCOME', 'EXPENSE'] as const) {
+            const response = await app.request('/api/v1/transactions', {
+                method: 'POST',
+                headers: { ...authHeader(TOKEN_USER_1), 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    type,
+                    amount: 10,
+                    date: '2026-06-01',
+                    accountId: 'default-category-account',
+                }),
+            })
+
+            expect(response.status).toBe(201)
+            const body = (await response.json()) as SuccessBody<any>
+            expect(body.data.categoryId).toBe('default-uncategorized-profile-auth-user-1')
+        }
+    })
+
+    it('respects explicit null and valid categories when creating transactions', async () => {
+        accounts.push({
+            id: 'category-account',
+            userProfileId: 'profile-auth-user-1',
+            name: 'Category account',
+            currentBalance: 0,
+            goal: null,
+            color: '#000',
+            icon: 'i',
+        })
+        categories.push({
+            id: 'groceries',
+            userProfileId: 'profile-auth-user-1',
+            sectionId: 'section-1',
+            name: 'Groceries',
+            icon: 'g',
+            systemKey: null,
+        })
+
+        const explicitNull = await app.request('/api/v1/transactions', {
+            method: 'POST',
+            headers: { ...authHeader(TOKEN_USER_1), 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                type: 'EXPENSE',
+                amount: 10,
+                date: '2026-06-01',
+                accountId: 'category-account',
+                categoryId: null,
+            }),
+        })
+        const selected = await app.request('/api/v1/transactions', {
+            method: 'POST',
+            headers: { ...authHeader(TOKEN_USER_1), 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                type: 'EXPENSE',
+                amount: 12,
+                date: '2026-06-01',
+                accountId: 'category-account',
+                categoryId: 'groceries',
+            }),
+        })
+
+        expect(explicitNull.status).toBe(201)
+        expect(selected.status).toBe(201)
+        expect(((await explicitNull.json()) as SuccessBody<any>).data.categoryId).toBe(
+            'default-uncategorized-profile-auth-user-1',
+        )
+        expect(((await selected.json()) as SuccessBody<any>).data.categoryId).toBe('groceries')
+    })
+
+    it('rejects invalid and unauthorized category IDs without defaulting', async () => {
+        accounts.push({
+            id: 'category-ownership-account',
+            userProfileId: 'profile-auth-user-1',
+            name: 'Category ownership account',
+            currentBalance: 0,
+            goal: null,
+            color: '#000',
+            icon: 'i',
+        })
+        categories.push({
+            id: 'other-user-category',
+            userProfileId: 'profile-auth-user-2',
+            sectionId: 'section-2',
+            name: 'Other user category',
+            icon: 'g',
+            systemKey: null,
+        })
+
+        for (const categoryId of ['missing-category', 'other-user-category']) {
+            const response = await app.request('/api/v1/transactions', {
+                method: 'POST',
+                headers: { ...authHeader(TOKEN_USER_1), 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    type: 'EXPENSE',
+                    amount: 10,
+                    date: '2026-06-01',
+                    accountId: 'category-ownership-account',
+                    categoryId,
+                }),
+            })
+            expect(response.status).toBe(404)
+        }
+    })
+
+    it('normalizes transaction categories while updating types and explicit nulls', async () => {
+        accounts.push(
+            {
+                id: 'update-account',
+                userProfileId: 'profile-auth-user-1',
+                name: 'Update account',
+                currentBalance: 0,
+                goal: null,
+                color: '#000',
+                icon: 'i',
+            },
+            {
+                id: 'transfer-from',
+                userProfileId: 'profile-auth-user-1',
+                name: 'Transfer from',
+                currentBalance: 0,
+                goal: null,
+                color: '#000',
+                icon: 'i',
+            },
+            {
+                id: 'transfer-to',
+                userProfileId: 'profile-auth-user-1',
+                name: 'Transfer to',
+                currentBalance: 0,
+                goal: null,
+                color: '#000',
+                icon: 'i',
+            },
+        )
+        transactions.push({
+            id: 'legacy-expense',
+            userProfileId: 'profile-auth-user-1',
+            type: 'EXPENSE',
+            amount: 10,
+            date: '2026-06-01',
+            accountId: 'update-account',
+            categoryId: null,
+            createdAt: new Date(),
+            updatedAt: new Date(),
+        })
+        transactions.push({
+            id: 'transfer-category',
+            userProfileId: 'profile-auth-user-1',
+            type: 'TRANSFER',
+            amount: 10,
+            date: '2026-06-01',
+            accountId: null,
+            fromAccountId: 'transfer-from',
+            toAccountId: 'transfer-to',
+            categoryId: null,
+            createdAt: new Date(),
+            updatedAt: new Date(),
+        })
+
+        const preserved = await app.request('/api/v1/transactions/legacy-expense', {
+            method: 'PATCH',
+            headers: { ...authHeader(TOKEN_USER_1), 'Content-Type': 'application/json' },
+            body: JSON.stringify({ note: 'normalized' }),
+        })
+        const toTransfer = await app.request('/api/v1/transactions/legacy-expense', {
+            method: 'PATCH',
+            headers: { ...authHeader(TOKEN_USER_1), 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                type: 'TRANSFER',
+                fromAccountId: 'transfer-from',
+                toAccountId: 'transfer-to',
+            }),
+        })
+        const toExpense = await app.request('/api/v1/transactions/transfer-category', {
+            method: 'PATCH',
+            headers: { ...authHeader(TOKEN_USER_1), 'Content-Type': 'application/json' },
+            body: JSON.stringify({ type: 'EXPENSE', accountId: 'update-account' }),
+        })
+
+        expect(preserved.status).toBe(200)
+        expect(((await preserved.json()) as SuccessBody<any>).data.categoryId).toBe(
+            'default-uncategorized-profile-auth-user-1',
+        )
+        expect(toTransfer.status).toBe(200)
+        expect(((await toTransfer.json()) as SuccessBody<any>).data.categoryId).toBeNull()
+        expect(toExpense.status).toBe(200)
+        expect(((await toExpense.json()) as SuccessBody<any>).data.categoryId).toBe(
+            'default-uncategorized-profile-auth-user-1',
+        )
+    })
+
+    it('filters income and expense transactions by the Uncategorized category', async () => {
+        categories.push({
+            id: 'default-uncategorized-profile-auth-user-1',
+            userProfileId: 'profile-auth-user-1',
+            sectionId: 'default-other',
+            name: 'Uncategorized',
+            icon: 'coins',
+            systemKey: 'UNCATEGORIZED',
+        })
+        transactions.push(
+            {
+                id: 'uncategorized-expense',
+                userProfileId: 'profile-auth-user-1',
+                type: 'EXPENSE',
+                amount: 10,
+                date: '2026-06-01',
+                accountId: 'account-1',
+                categoryId: 'default-uncategorized-profile-auth-user-1',
+                createdAt: new Date(),
+                updatedAt: new Date(),
+            },
+            {
+                id: 'uncategorized-transfer',
+                userProfileId: 'profile-auth-user-1',
+                type: 'TRANSFER',
+                amount: 10,
+                date: '2026-06-01',
+                fromAccountId: 'account-1',
+                toAccountId: 'account-2',
+                categoryId: null,
+                createdAt: new Date(),
+                updatedAt: new Date(),
+            },
+        )
+
+        const response = await app.request(
+            '/api/v1/transactions?categoryId=default-uncategorized-profile-auth-user-1',
+            { headers: authHeader(TOKEN_USER_1) },
+        )
+
+        expect(response.status).toBe(200)
+        expect(((await response.json()) as MetaBody<any[]>).meta.total).toBe(1)
     })
 
     it('rejects the removed transaction archive payload field', async () => {

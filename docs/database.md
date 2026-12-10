@@ -30,6 +30,13 @@ category deletion explicitly reassigns transactions and deletes budgets before
 removing the category. Budget sections cannot be deleted while referenced by
 budgets.
 
+`Transaction.categoryId` remains nullable because transfers do not have
+categories. Application writes assign every income and expense transaction to
+the authenticated user's `Category.systemKey = UNCATEGORIZED` record when the
+optional API input is omitted or null. The consolidated initial migration also
+normalizes legacy income and expense rows with null categories without changing
+amounts or account balances.
+
 ## Local setup
 
 Docker Compose starts PostgreSQL with the development database `dwmc_api`, user

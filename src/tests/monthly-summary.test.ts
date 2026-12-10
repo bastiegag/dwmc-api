@@ -317,6 +317,40 @@ describe('Monthly Summary API', () => {
         expect(body.data.recentTransactions.length).toBe(3)
     })
 
+    it('includes Uncategorized in income and expense category breakdowns', async () => {
+        const iso = '2026-06-10T00:00:00.000Z'
+        transactions.push({
+            id: 'uncategorized-expense',
+            userProfileId: 'profile-auth-user-1',
+            type: 'EXPENSE',
+            amount: 25,
+            date: iso,
+            accountId: 'a1',
+            categoryId: 'default-uncategorized',
+            category: {
+                id: 'default-uncategorized',
+                name: 'Uncategorized',
+                icon: 'coins',
+                section: { id: 'other', name: 'Other', color: '#000' },
+            },
+        })
+
+        const response = await app.request('/api/v1/summary/monthly?month=2026-06', {
+            headers: authHeader(TOKEN_USER_1),
+        })
+        const body = (await response.json()) as SuccessBody<any>
+
+        expect(body.data.topExpenseCategories).toEqual(
+            expect.arrayContaining([
+                expect.objectContaining({
+                    categoryId: 'default-uncategorized',
+                    name: 'Uncategorized',
+                    total: 25,
+                }),
+            ]),
+        )
+    })
+
     it('Top categories calculated and percentages avoid division by zero', async () => {
         const iso = '2026-06-12T00:00:00.000Z'
         transactions.push({

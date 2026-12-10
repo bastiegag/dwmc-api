@@ -224,3 +224,13 @@ ALTER TABLE "Budget" ADD CONSTRAINT "Budget_budgetSectionId_userProfileId_month_
 -- AddForeignKey
 ALTER TABLE "BudgetSection" ADD CONSTRAINT "BudgetSection_userProfileId_fkey" FOREIGN KEY ("userProfileId") REFERENCES "UserProfile"("id") ON DELETE CASCADE ON UPDATE CASCADE;
 
+-- Income and expense transactions use each profile's protected Uncategorized
+-- category when legacy rows were created without a category.
+UPDATE "Transaction" AS t
+SET "categoryId" = c.id
+FROM "Category" AS c
+WHERE t."categoryId" IS NULL
+  AND t.type IN ('INCOME'::"TransactionType", 'EXPENSE'::"TransactionType")
+  AND c."userProfileId" = t."userProfileId"
+  AND c."systemKey" = 'UNCATEGORIZED'::"SystemCategoryKey";
+

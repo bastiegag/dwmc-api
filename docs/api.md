@@ -114,11 +114,22 @@ See [Account Balance Management](account-balances.md) for transaction balance
 updates and migration details.
 
 Transactions use one of `INCOME`, `EXPENSE`, or `TRANSFER`. Income and expense
-use one account and may use a category. Transfers use different
+use one account and always persist a category. `categoryId` remains optional and
+nullable in create requests: an omitted or explicit `null` value resolves to
+the authenticated user's protected `Uncategorized` category. A supplied
+category must belong to the authenticated user and is preserved; invalid or
+unauthorized IDs are rejected rather than defaulted. Transfers use different
 `fromAccountId` and `toAccountId` values and do not use a category. All
 transaction amounts must be positive. Updating a transaction reverses its
 previous balance effect and applies the new one atomically. Deleting a
 transaction permanently removes it and reverses its balance effect once.
+
+When updating an income or expense, omitting `categoryId` preserves the
+existing category, while explicitly sending `null` assigns `Uncategorized`.
+Legacy income or expense rows with a null category are assigned
+`Uncategorized` when updated. Changing to `TRANSFER` clears the category;
+changing from `TRANSFER` to `INCOME` or `EXPENSE` defaults to `Uncategorized`
+unless a valid category is supplied.
 
 Sections and categories form a user-owned two-level hierarchy. A category's
 section must belong to the same user. Each user has protected default `Other`
@@ -161,6 +172,6 @@ supported currencies are CAD, USD, and EUR. Email and identity fields remain
 read-only because they belong to Supabase Auth.
 
 Summary responses include the selected period, totals, top income and expense
-categories, account activity, and recent transactions. Uncategorized
-transactions remain in overall totals and counts but do not appear in category
-breakdowns.
+categories, account activity, and recent transactions. `Uncategorized` is
+included in category breakdowns like any other category, while transfers remain
+excluded from category aggregations.

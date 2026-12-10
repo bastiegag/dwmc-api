@@ -77,7 +77,9 @@ its HTTP and Prisma resources on shutdown signals.
 - **Accounts:** user-owned financial locations with a stored current balance
   and optional positive goal. Users may overwrite the balance directly;
   transaction effects update it atomically.
-- **Transactions:** income, expense, and transfer movements. Transfers use
+- **Transactions:** income, expense, and transfer movements. Income and expense
+  transactions always reference the user's protected `Uncategorized` category
+  when no category is selected; transfers have no category. Transfers use
   distinct source and destination accounts. Creating, editing, and deleting
   transactions applies or reverses their account balance effects in the same
   database transaction.

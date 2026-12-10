@@ -1,7 +1,25 @@
 import { Prisma, type PrismaClient } from '@prisma/client'
 import { prisma } from '../../db/prisma.js'
+import { AppError } from '../../shared/errors/AppError.js'
 
 type CategoryQueryClient = PrismaClient | Prisma.TransactionClient
+
+export const findUncategorizedForUser = async (
+    userProfileId: string,
+    db: CategoryQueryClient = prisma,
+) => {
+    const category = await db.category.findFirst({
+        where: { userProfileId, systemKey: 'UNCATEGORIZED' },
+    })
+    if (!category) {
+        throw new AppError(
+            'INTERNAL_SERVER_ERROR',
+            'The default Uncategorized category is missing',
+            500,
+        )
+    }
+    return category
+}
 
 export const findManyByUserProfileId = async (
     userProfileId: string,
@@ -70,14 +88,19 @@ export const deleteForUser = async (id: string, userProfileId: string) => {
         const category = await tx.category.findFirst({ where: { id, userProfileId } })
         if (!category) return null
 
-        const uncategorized = await tx.category.findFirst({
-            where: { userProfileId, systemKey: 'UNCATEGORIZED' },
-        })
-        if (!uncategorized) throw new Error('The default Uncategorized category is missing')
+        const uncategorized = await findUncategorizedForUser(userProfileId, tx)
 
         await tx.transaction.updateMany({
-            where: { userProfileId, categoryId: id },
+            where: {
+                userProfileId,
+                categoryId: id,
+                type: { in: ['INCOME', 'EXPENSE'] },
+            },
             data: { categoryId: uncategorized.id },
+        })
+        await tx.transaction.updateMany({
+            where: { userProfileId, categoryId: id, type: 'TRANSFER' },
+            data: { categoryId: null },
         })
         await tx.budget.deleteMany({ where: { userProfileId, categoryId: id } })
 
