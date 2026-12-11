@@ -78,15 +78,19 @@ export const updateCategory = async (
     if (!existing) {
         throw new AppError('NOT_FOUND', 'Category not found', 404)
     }
-    if (existing.systemKey !== null) {
-        throw new AppError('CONFLICT', 'The default category cannot be modified', 409)
-    }
 
     const targetSectionId = input.sectionId ?? existing.sectionId
     if (input.sectionId) {
         const section = await findSectionByIdForUser(input.sectionId, profile.id)
         if (!section) {
             throw new AppError('VALIDATION_ERROR', 'Invalid sectionId', 400)
+        }
+        if (existing.systemKey !== null && input.sectionId !== existing.sectionId) {
+            throw new AppError(
+                'CONFLICT',
+                'The default category must remain in the default section',
+                409,
+            )
         }
     }
 

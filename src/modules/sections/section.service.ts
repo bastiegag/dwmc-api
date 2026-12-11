@@ -74,9 +74,6 @@ export const updateSection = async (authUser: AuthUser, id: string, input: Updat
     if (!existing) {
         throw new AppError('NOT_FOUND', 'Section not found', 404)
     }
-    if (existing.systemKey !== null) {
-        throw new AppError('CONFLICT', 'The default section cannot be modified', 409)
-    }
 
     if (input.name) {
         const duplicate = await findDuplicateByName(profile.id, input.name, id)

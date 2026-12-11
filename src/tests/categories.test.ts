@@ -92,6 +92,7 @@ const TOKEN_USER_2 = TEST_AUTH_USER_2.token
 const profilesByAuthUserId = new Map<string, Profile>()
 let sections: Section[] = []
 let categories: Category[] = []
+let defaultCategory: Category
 let sectionCounter = 1
 let categoryCounter = 1
 
@@ -138,6 +139,17 @@ const configurePrismaMocks = () => {
     )
     ;(prisma.section.findFirst as any).mockImplementation(async ({ where }: any) => {
         if (where.systemKey === 'OTHER') {
+            return {
+                id: 'default-other',
+                userProfileId: where.userProfileId,
+                name: 'Other',
+                color: 'secondary',
+                systemKey: 'OTHER',
+                createdAt: new Date(),
+                updatedAt: new Date(),
+            }
+        }
+        if (where.id === 'default-other' && where.userProfileId === 'profile-auth-user-1') {
             return {
                 id: 'default-other',
                 userProfileId: where.userProfileId,
@@ -234,31 +246,19 @@ const configurePrismaMocks = () => {
     )
     ;(prisma.category.findFirst as any).mockImplementation(async ({ where }: any) => {
         if (where.systemKey === 'UNCATEGORIZED') {
-            return {
-                id: 'default-uncategorized',
-                userProfileId: where.userProfileId,
-                sectionId: 'default-other',
-                name: 'Uncategorized',
-                icon: 'coins',
-                systemKey: 'UNCATEGORIZED',
-                createdAt: new Date(),
-                updatedAt: new Date(),
-            }
+            return clone({ ...defaultCategory, userProfileId: where.userProfileId })
         }
-        if (where.id === 'default-uncategorized') {
-            return {
-                id: 'default-uncategorized',
-                userProfileId: where.userProfileId,
-                sectionId: 'default-other',
-                name: 'Uncategorized',
-                icon: 'coins',
-                systemKey: 'UNCATEGORIZED',
-                createdAt: new Date(),
-                updatedAt: new Date(),
-            }
+        if (
+            where.id === 'default-uncategorized' &&
+            where.userProfileId === defaultCategory.userProfileId
+        ) {
+            return clone(defaultCategory)
         }
         const found = categories.find((category) => {
-            if (where.id && category.id !== where.id) {
+            if (where.id?.not && category.id === where.id.not) {
+                return false
+            }
+            if (where.id && !where.id.not && category.id !== where.id) {
                 return false
             }
             if (where.userProfileId && category.userProfileId !== where.userProfileId) {
@@ -295,6 +295,19 @@ const configurePrismaMocks = () => {
         return clone(category)
     })
     ;(prisma.category.update as any).mockImplementation(async ({ where, data }: any) => {
+        if (
+            where.id === 'default-uncategorized' &&
+            where.userProfileId === defaultCategory.userProfileId
+        ) {
+            defaultCategory = {
+                ...defaultCategory,
+                ...(data.name !== undefined ? { name: data.name } : {}),
+                ...(data.icon !== undefined ? { icon: data.icon } : {}),
+                ...(data.sectionId !== undefined ? { sectionId: data.sectionId } : {}),
+                updatedAt: new Date(),
+            }
+            return clone(defaultCategory)
+        }
         const index = categories.findIndex((category) => category.id === where.id)
         if (index < 0) {
             throw new Error('Category not found')
@@ -360,6 +373,16 @@ describe('Categories API', () => {
         profilesByAuthUserId.clear()
         sections = []
         categories = []
+        defaultCategory = {
+            id: 'default-uncategorized',
+            userProfileId: 'profile-auth-user-1',
+            sectionId: 'default-other',
+            name: 'Uncategorized',
+            icon: 'coins',
+            systemKey: 'UNCATEGORIZED',
+            createdAt: new Date(),
+            updatedAt: new Date(),
+        }
         sectionCounter = 1
         categoryCounter = 1
 
@@ -760,21 +783,107 @@ describe('Categories API', () => {
         expect(categories.some((category) => category.id === created.data.id)).toBe(false)
     })
 
-    it('rejects deletion and modification of the default category', async () => {
+    it('updates the protected default category without changing its identity', async () => {
+        const duplicateSection = await createSectionFor(TOKEN_USER_1, 'Other destination')
+        await app.request('/api/v1/categories', {
+            method: 'POST',
+            headers: {
+                ...authHeader(TOKEN_USER_1),
+                'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({
+                name: 'Existing',
+                icon: 'folder',
+                sectionId: 'default-other',
+            }),
+        })
+
         const update = await app.request('/api/v1/categories/default-uncategorized', {
             method: 'PATCH',
             headers: {
                 ...authHeader(TOKEN_USER_1),
                 'Content-Type': 'application/json',
             },
-            body: JSON.stringify({ name: 'Renamed' }),
+            body: JSON.stringify({
+                name: 'Miscellaneous',
+                icon: 'archive',
+                sectionId: 'default-other',
+            }),
         })
+
+        expect(update.status).toBe(200)
+        const body = (await update.json()) as SuccessBody<Category & { isSystem: boolean }>
+        expect(body.data).toMatchObject({
+            id: 'default-uncategorized',
+            sectionId: 'default-other',
+            name: 'Miscellaneous',
+            icon: 'archive',
+            isSystem: true,
+        })
+
+        await app.request('/api/v1/categories', {
+            method: 'POST',
+            headers: {
+                ...authHeader(TOKEN_USER_1),
+                'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({
+                name: 'Miscellaneous',
+                icon: 'folder',
+                sectionId: 'default-other',
+            }),
+        })
+
+        const move = await app.request('/api/v1/categories/default-uncategorized', {
+            method: 'PATCH',
+            headers: {
+                ...authHeader(TOKEN_USER_1),
+                'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({ sectionId: duplicateSection.id }),
+        })
+        expect(move.status).toBe(409)
+
+        const duplicate = await app.request('/api/v1/categories/default-uncategorized', {
+            method: 'PATCH',
+            headers: {
+                ...authHeader(TOKEN_USER_1),
+                'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({ name: 'Miscellaneous' }),
+        })
+        expect(duplicate.status).toBe(409)
+
+        const forbiddenMetadata = await app.request('/api/v1/categories/default-uncategorized', {
+            method: 'PATCH',
+            headers: {
+                ...authHeader(TOKEN_USER_1),
+                'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({
+                id: 'other-id',
+                userProfileId: 'other-profile',
+                systemKey: 'UNCATEGORIZED',
+                isSystem: false,
+            }),
+        })
+        expect(forbiddenMetadata.status).toBe(422)
+
+        const otherUserUpdate = await app.request('/api/v1/categories/default-uncategorized', {
+            method: 'PATCH',
+            headers: {
+                ...authHeader(TOKEN_USER_2),
+                'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({ name: 'Not Allowed' }),
+        })
+        expect(otherUserUpdate.status).toBe(404)
+
         const deletion = await app.request('/api/v1/categories/default-uncategorized', {
             method: 'DELETE',
             headers: authHeader(TOKEN_USER_1),
         })
 
-        expect(update.status).toBe(409)
         expect(deletion.status).toBe(409)
     })
 

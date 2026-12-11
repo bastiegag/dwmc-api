@@ -113,6 +113,12 @@ describe('Profile API', () => {
         expect(firstBody.data.id).toBe(secondBody.data.id)
         expect(profiles).toHaveLength(1)
         expect(firstBody.data.authUserId).toBe(TEST_AUTH_USER_1.id)
+        expect(prisma.section.upsert).toHaveBeenLastCalledWith(
+            expect.objectContaining({ update: {} }),
+        )
+        expect(prisma.category.upsert).toHaveBeenLastCalledWith(
+            expect.objectContaining({ update: {} }),
+        )
     })
 
     it('updates editable fields and ignores identity fields by rejecting them', async () => {

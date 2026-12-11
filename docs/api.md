@@ -133,11 +133,14 @@ unless a valid category is supplied.
 
 Sections and categories form a user-owned two-level hierarchy. A category's
 section must belong to the same user. Each user has protected default `Other`
-and `Uncategorized` records. Deleting a section moves its categories into
-`Other`, resolving name collisions with a deterministic suffix. Deleting a
-category reassigns its transactions to `Uncategorized` and deletes budgets
-associated with that category in the same transaction. The protected defaults
-cannot be changed or deleted.
+and `Uncategorized` records. Their display properties may be edited, but their
+system identities and ownership remain immutable. The default category must
+remain in the default section. Clients should use `isSystem` rather than
+display names to identify these records. Deleting a section moves its
+categories into `Other`, resolving name collisions with a deterministic suffix.
+Deleting a category reassigns its transactions to `Uncategorized` and deletes
+budgets associated with that category in the same transaction. The protected
+defaults cannot be deleted.
 
 Budget sections are independent, user-defined groups scoped to one
 `YYYY-MM` month. `POST /api/v1/budget-sections` accepts `{ "name", "month" }`;

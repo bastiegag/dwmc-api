@@ -17,11 +17,13 @@ The schema contains `UserProfile`, `Section`, `Category`, `Account`,
 relations, indexes, constraints, delete behavior, and Decimal fields.
 
 `Section.systemKey` and `Category.systemKey` identify the protected per-user
-`Other` and `Uncategorized` defaults. They are unique per user, provisioned
-transactionally when a profile is created or loaded, and cannot be changed or
-deleted through the API. Deleting a section moves its categories into `Other`;
-deleting a category reassigns its transactions to `Uncategorized` and deletes
-its budgets atomically.
+`Other` and `Uncategorized` defaults. They are unique per user and provisioned
+transactionally when a profile is created or loaded. Their display properties
+can be changed, but their system identities and ownership cannot; they cannot
+be deleted through the API. The default category must remain in the default
+section. Deleting a section moves its categories into `Other`; deleting a
+category reassigns its transactions to `Uncategorized` and deletes its budgets
+atomically.
 
 Account deletion is restricted to accounts whose stored balance is zero.
 Transaction account references use `ON DELETE SET NULL`, preserving transaction
