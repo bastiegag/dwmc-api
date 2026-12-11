@@ -30,7 +30,13 @@ vi.mock('../db/prisma.js', () => ({
         $transaction: vi.fn(),
         userProfile: { upsert: vi.fn() },
         section: { upsert: vi.fn() },
-        account: { findFirst: vi.fn(), findMany: vi.fn(), update: vi.fn() },
+        account: {
+            upsert: vi.fn(),
+            findFirst: vi.fn(),
+            findUnique: vi.fn(),
+            findMany: vi.fn(),
+            update: vi.fn(),
+        },
         category: { upsert: vi.fn(), findFirst: vi.fn() },
         transaction: {
             findMany: vi.fn(),
@@ -79,6 +85,9 @@ const configurePrismaMocks = () => {
     ;(prisma.$queryRaw as any).mockResolvedValue([])
     ;(prisma.section.upsert as any).mockResolvedValue({ id: 'default-other' })
     ;(prisma.category.upsert as any).mockResolvedValue({})
+    ;(prisma.account.findUnique as any).mockResolvedValue(null)
+    ;(prisma.account.findMany as any).mockResolvedValue([])
+    ;(prisma.account.upsert as any).mockResolvedValue({})
     ;(prisma.userProfile.upsert as any).mockImplementation(
         async ({ where, create, update }: any) => {
             const existing = profilesByAuthUserId.get(where.authUserId)
@@ -332,6 +341,7 @@ describe('Transactions API', () => {
             goal: null,
             color: '#000',
             icon: 'i',
+            systemKey: 'DEFAULT',
         }
         accounts.push(acc)
 
@@ -902,6 +912,13 @@ describe('Transactions API', () => {
             amount: 5,
             date: '2026-06-01',
             accountId: acc.id,
+            account: {
+                id: acc.id,
+                name: acc.name,
+                color: acc.color,
+                icon: acc.icon,
+                systemKey: 'DEFAULT',
+            },
             createdAt: new Date(),
             updatedAt: new Date(),
         })
@@ -912,6 +929,13 @@ describe('Transactions API', () => {
             amount: 7,
             date: '2026-06-02',
             accountId: acc.id,
+            account: {
+                id: acc.id,
+                name: acc.name,
+                color: acc.color,
+                icon: acc.icon,
+                systemKey: 'DEFAULT',
+            },
             createdAt: new Date(),
             updatedAt: new Date(),
         })
@@ -923,6 +947,8 @@ describe('Transactions API', () => {
         const body1 = (await res1.json()) as MetaBody<any[]>
         expectTransactionListEnvelope(body1)
         expect(body1.data).toHaveLength(2)
+        expect(body1.data[0].account).toMatchObject({ isSystem: true })
+        expect(body1.data[0].account).not.toHaveProperty('systemKey')
         expect(body1.meta).toMatchObject({ page: 1, pageSize: 25, total: 2, totalPages: 1 })
 
         const res2 = await app.request('/api/v1/transactions?includeArchived=true', {

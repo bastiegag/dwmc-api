@@ -16,21 +16,33 @@ The schema contains `UserProfile`, `Section`, `Category`, `Account`,
 `Transaction`, `BudgetSection`, and `Budget`. The schema is authoritative for
 relations, indexes, constraints, delete behavior, and Decimal fields.
 
-`Section.systemKey` and `Category.systemKey` identify the protected per-user
-`Other` and `Uncategorized` defaults. They are unique per user and provisioned
-transactionally when a profile is created or loaded. Their display properties
-can be changed, but their system identities and ownership cannot; they cannot
-be deleted through the API. The default category must remain in the default
+`Section.systemKey`, `Category.systemKey`, and `Account.systemKey` identify
+protected per-user defaults and are unique per user. Profile initialization
+transactionally provisions the `Other` section, `Uncategorized` category, and
+`Main account` account; their keys and ownership remain immutable. The default
+section and category display properties are editable, and the default account
+name, balance, goal, color, and icon are editable. Protected defaults cannot be
+deleted through the API. The default category must remain in the default
 section. Deleting a section moves its categories into `Other`; deleting a
 category reassigns its transactions to `Uncategorized` and deletes its budgets
 atomically.
 
-Account deletion is restricted to accounts whose stored balance is zero.
+The default account starts with a zero balance, no goal, `primary` color, and
+`wallet` icon. Ordinary accounts may also use the name `Main account` after the
+default is renamed. When provisioning encounters an ordinary account with the
+initial name, it chooses the first available deterministic suffix. API
+responses expose the derived `isSystem` boolean, not the internal `systemKey`.
+The backend migration backfills one zero-balance default account per existing
+profile without changing existing account IDs, balances, goals, or transaction
+associations.
+
+Ordinary account deletion is restricted to accounts whose stored balance is
+zero; the protected default account cannot be deleted at any balance.
 Transaction account references use `ON DELETE SET NULL`, preserving transaction
-history when an account is removed. Category references use `RESTRICT`, while
-category deletion explicitly reassigns transactions and deletes budgets before
-removing the category. Budget sections cannot be deleted while referenced by
-budgets.
+history when an ordinary account is removed. Category references use `RESTRICT`,
+while category deletion explicitly reassigns transactions and deletes budgets
+before removing the category. Budget sections cannot be deleted while
+referenced by budgets.
 
 `Transaction.categoryId` remains nullable because transfers do not have
 categories. Application writes assign every income and expense transaction to
@@ -107,5 +119,9 @@ plan before changing such a database.
 
 For future schema changes, edit `prisma/schema.prisma`, create and apply a
 local development migration with `npm run db:migrate`, regenerate the client
-when needed, and commit the schema and migration together. CI validates code
-only; it does not apply migrations to deployed databases.
+when needed, and commit the schema and migration together. The protected
+default-account migration is additive: it adds nullable system identity and a
+per-profile unique constraint, then backfills existing profiles with a zero
+balance, collision-safe account ID, and the first available `Main account`
+name. It does not modify existing account records or transaction references.
+CI validates code only; it does not apply migrations to deployed databases.

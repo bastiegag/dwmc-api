@@ -99,14 +99,30 @@ through payloads.
 
 ## Domain rules
 
-Accounts have no type field. Account names are unique per user. `POST /api/v1/accounts`
-accepts `name`, optional `currentBalance`, optional positive `goal`, `color`,
-and `icon`; an omitted balance defaults to zero. `PATCH /api/v1/accounts/:id`
-accepts those fields optionally and replaces
-`currentBalance` only when supplied. Balances may be positive, negative, or
-zero. Goals are not restricted by account type. Accounts can be permanently
-deleted only when their current balance is zero. Deleting an account preserves
+Accounts have no type field. Account names are unique per user. Every
+successfully initialized profile has one protected default account, initially
+named `Main account` with a zero balance, no goal, `primary` color, and `wallet`
+icon. Account responses expose `isSystem`; the internal `systemKey` is never
+part of the API contract. The default account's name, balance, goal, color, and
+icon are editable, while its ID, ownership, and system identity are immutable.
+It cannot be deleted at any balance. If an ordinary account already uses the
+initial name when a default is provisioned, the default receives the first
+available deterministic suffix such as `Main account (2)`.
+
+`POST /api/v1/accounts` accepts `name`, optional `currentBalance`, optional
+positive `goal`, `color`, and `icon`; an omitted balance defaults to zero.
+`PATCH /api/v1/accounts/:id` accepts those fields optionally and replaces
+`currentBalance` only when supplied. Clients cannot submit `systemKey` or
+`isSystem`. Balances may be positive, negative, or zero. Goals are not
+restricted by account type. Ordinary accounts can be permanently deleted only
+when their current balance is zero. Deleting an ordinary account preserves
 transaction history by setting its account references to null.
+
+Clients should identify the default account by `isSystem`, not its display
+name. Frontend issue
+[bastiegag/dwmc-web#111](https://github.com/bastiegag/dwmc-web/issues/111)
+handles default-account preselection for new income and expense transactions;
+the transaction API does not assign an account automatically.
 
 Manual balance updates change only `Account.currentBalance`; they do not
 create transactions or affect income, expense, budget, or transaction reports.

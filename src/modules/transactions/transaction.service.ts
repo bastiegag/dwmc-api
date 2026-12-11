@@ -35,6 +35,9 @@ import type {
 
 type TransactionKind = CreateTransactionInput['type']
 
+type AccountReference = NonNullable<TransactionWithRelations['account']>
+type SerializedAccountReference = Omit<AccountReference, 'systemKey'> & { isSystem: boolean }
+
 type SerializedTransaction = {
     id: string
     type: TransactionWithRelations['type']
@@ -48,10 +51,21 @@ type SerializedTransaction = {
     categoryId: string | null
     createdAt: string
     updatedAt: string
-    account: TransactionWithRelations['account']
-    fromAccount: TransactionWithRelations['fromAccount']
-    toAccount: TransactionWithRelations['toAccount']
+    account: SerializedAccountReference | null
+    fromAccount: SerializedAccountReference | null
+    toAccount: SerializedAccountReference | null
     category: TransactionWithRelations['category']
+}
+
+const serializeAccountReference = (
+    account: AccountReference | null,
+): SerializedAccountReference | null => {
+    if (!account) return null
+    const { systemKey, ...publicAccount } = account
+    return {
+        ...publicAccount,
+        isSystem: systemKey !== null && systemKey !== undefined,
+    }
 }
 
 const serializeTransaction = (tx: TransactionWithRelations): SerializedTransaction => {
@@ -72,9 +86,9 @@ const serializeTransaction = (tx: TransactionWithRelations): SerializedTransacti
         categoryId: tx.categoryId,
         createdAt: toIso(tx.createdAt),
         updatedAt: toIso(tx.updatedAt),
-        account: tx.account,
-        fromAccount: tx.fromAccount,
-        toAccount: tx.toAccount,
+        account: serializeAccountReference(tx.account),
+        fromAccount: serializeAccountReference(tx.fromAccount),
+        toAccount: serializeAccountReference(tx.toAccount),
         category: tx.category,
     }
 }

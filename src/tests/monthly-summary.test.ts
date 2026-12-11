@@ -17,6 +17,7 @@ vi.mock('../db/prisma.js', () => ({
         userProfile: { upsert: vi.fn() },
         section: { upsert: vi.fn() },
         category: { upsert: vi.fn() },
+        account: { findUnique: vi.fn(), findMany: vi.fn(), upsert: vi.fn() },
         transaction: { findMany: vi.fn() },
     },
 }))
@@ -36,6 +37,9 @@ const configurePrismaMock = () => {
     ;(prisma.$transaction as any).mockImplementation(async (operation: any) => operation(prisma))
     ;(prisma.section.upsert as any).mockResolvedValue({ id: 'default-other' })
     ;(prisma.category.upsert as any).mockResolvedValue({})
+    ;(prisma.account.findUnique as any).mockResolvedValue(null)
+    ;(prisma.account.findMany as any).mockResolvedValue([])
+    ;(prisma.account.upsert as any).mockResolvedValue({})
     ;(prisma.userProfile.upsert as any).mockImplementation(async ({ where, create }: any) => {
         const existing = profilesByAuthUserId.get(where.authUserId)
         if (existing) return clone(existing)
@@ -230,6 +234,43 @@ describe('Monthly Summary API', () => {
         const body = (await res.json()) as SuccessBody<any>
         expect(body.data).toBeDefined()
         expect(body.data.totals.transactionCount).toBe(1)
+    })
+
+    it('exposes default-account metadata in dashboard account summaries without leaking systemKey', async () => {
+        const iso = '2026-06-05T00:00:00.000Z'
+        transactions.push({
+            id: 'default-account-income',
+            userProfileId: 'profile-auth-user-1',
+            type: 'INCOME',
+            amount: 25,
+            date: iso,
+            accountId: 'default-account',
+            categoryId: null,
+            account: {
+                id: 'default-account',
+                name: 'Renamed default',
+                color: 'primary',
+                icon: 'wallet',
+                systemKey: 'DEFAULT',
+            },
+        })
+
+        const response = await app.request('/api/v1/summary/monthly?month=2026-06', {
+            headers: authHeader(TOKEN_USER_1),
+        })
+        const body = (await response.json()) as SuccessBody<any>
+
+        expect(body.data.accountBreakdown[0]).toMatchObject({
+            accountId: 'default-account',
+            name: 'Renamed default',
+            isSystem: true,
+        })
+        expect(body.data.recentTransactions[0].account).toMatchObject({
+            id: 'default-account',
+            name: 'Renamed default',
+            isSystem: true,
+        })
+        expect(body.data.recentTransactions[0].account).not.toHaveProperty('systemKey')
     })
 
     it('Summary includes all persisted transactions', async () => {

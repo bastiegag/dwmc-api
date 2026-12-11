@@ -89,12 +89,18 @@ model Account {
 
   color String
   icon  String
+  systemKey SystemAccountKey?
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
   @@unique([userProfileId, name])
+  @@unique([userProfileId, systemKey])
   @@index([userProfileId])
+}
+
+enum SystemAccountKey {
+  DEFAULT
 }
 
 enum TransactionType {

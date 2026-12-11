@@ -31,6 +31,8 @@ vi.mock('../db/prisma.js', () => ({
         account: {
             findMany: vi.fn(),
             findFirst: vi.fn(),
+            findUnique: vi.fn(),
+            upsert: vi.fn(),
             create: vi.fn(),
             update: vi.fn(),
             delete: vi.fn(),
@@ -60,6 +62,7 @@ type Account = {
     goal: number | null
     color: string
     icon: string
+    systemKey: string | null
     createdAt: Date
     updatedAt: Date
 }
@@ -72,6 +75,7 @@ type SerializedAccount = {
     goal: number | null
     color: string
     icon: string
+    isSystem: boolean
     createdAt: string
     updatedAt: string
 }
@@ -145,6 +149,14 @@ const configurePrismaMocks = () => {
 
         return found ? clone(found) : null
     })
+    ;(prisma.account.findUnique as any).mockImplementation(async ({ where }: any) => {
+        const key = where.userProfileId_systemKey
+        const found = accounts.find(
+            (account) =>
+                account.userProfileId === key.userProfileId && account.systemKey === key.systemKey,
+        )
+        return found ? clone(found) : null
+    })
     ;(prisma.account.create as any).mockImplementation(async ({ data }: any) => {
         const now = new Date()
         const account: Account = {
@@ -155,10 +167,35 @@ const configurePrismaMocks = () => {
             goal: data.goal ?? null,
             color: data.color,
             icon: data.icon,
+            systemKey: data.systemKey ?? null,
             createdAt: now,
             updatedAt: now,
         }
 
+        accounts.push(account)
+        return clone(account)
+    })
+    ;(prisma.account.upsert as any).mockImplementation(async ({ where, create }: any) => {
+        const key = where.userProfileId_systemKey
+        const existing = accounts.find(
+            (account) =>
+                account.userProfileId === key.userProfileId && account.systemKey === key.systemKey,
+        )
+        if (existing) return clone(existing)
+
+        const now = new Date()
+        const account: Account = {
+            id: `account-${accountCounter++}`,
+            userProfileId: create.userProfileId,
+            name: create.name,
+            currentBalance: create.currentBalance ?? 0,
+            goal: create.goal ?? null,
+            color: create.color,
+            icon: create.icon,
+            systemKey: create.systemKey ?? null,
+            createdAt: now,
+            updatedAt: now,
+        }
         accounts.push(account)
         return clone(account)
     })
@@ -258,6 +295,7 @@ describe('Accounts API', () => {
         expect(res.status).toBe(201)
         const body = (await res.json()) as SuccessBody<SerializedAccount>
         expect(body.data.name).toBe('Checking')
+        expect(body.data.isSystem).toBe(false)
     })
 
     it('defaults currentBalance to zero if not provided', async () => {
@@ -274,6 +312,90 @@ describe('Accounts API', () => {
         const body = (await res.json()) as SuccessBody<SerializedAccount>
         expect(body.data.currentBalance).toBe(0)
         expect(body.data).not.toHaveProperty('type')
+    })
+
+    it('provisions an editable default account and exposes only derived system metadata', async () => {
+        const list = await app.request('/api/v1/accounts', {
+            headers: authHeader(TOKEN_USER_1),
+        })
+        const listed = (await list.json()) as SuccessBody<SerializedAccount[]>
+        const defaultAccount = listed.data.find(({ isSystem }) => isSystem)
+
+        expect(list.status).toBe(200)
+        expect(defaultAccount).toMatchObject({
+            name: 'Main account',
+            currentBalance: 0,
+            goal: null,
+            color: 'primary',
+            icon: 'wallet',
+            isSystem: true,
+        })
+        expect(defaultAccount).not.toHaveProperty('systemKey')
+
+        const update = await app.request(`/api/v1/accounts/${defaultAccount!.id}`, {
+            method: 'PATCH',
+            headers: {
+                ...authHeader(TOKEN_USER_1),
+                'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({
+                name: 'Everyday',
+                currentBalance: 125.5,
+                goal: 500,
+                color: 'success',
+                icon: 'bank',
+            }),
+        })
+        const updated = (await update.json()) as SuccessBody<SerializedAccount>
+        expect(update.status).toBe(200)
+        expect(updated.data).toMatchObject({
+            id: defaultAccount!.id,
+            name: 'Everyday',
+            currentBalance: 125.5,
+            goal: 500,
+            color: 'success',
+            icon: 'bank',
+            isSystem: true,
+        })
+        expect(updated.data).not.toHaveProperty('systemKey')
+
+        const ordinary = await app.request('/api/v1/accounts', {
+            method: 'POST',
+            headers: {
+                ...authHeader(TOKEN_USER_1),
+                'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({ name: 'Main account', color: 'primary', icon: 'wallet' }),
+        })
+        expect(ordinary.status).toBe(201)
+        expect(((await ordinary.json()) as SuccessBody<SerializedAccount>).data.isSystem).toBe(
+            false,
+        )
+
+        const forbiddenCreate = await app.request('/api/v1/accounts', {
+            method: 'POST',
+            headers: {
+                ...authHeader(TOKEN_USER_1),
+                'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({
+                name: 'Forged default',
+                color: 'primary',
+                icon: 'wallet',
+                isSystem: true,
+            }),
+        })
+        expect(forbiddenCreate.status).toBe(422)
+
+        const forbiddenUpdate = await app.request(`/api/v1/accounts/${defaultAccount!.id}`, {
+            method: 'PATCH',
+            headers: {
+                ...authHeader(TOKEN_USER_1),
+                'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({ systemKey: null }),
+        })
+        expect(forbiddenUpdate.status).toBe(422)
     })
 
     it.each([1250.75, -850.25, 0])(
@@ -388,8 +510,9 @@ describe('Accounts API', () => {
 
         expect(res.status).toBe(200)
         const body = (await res.json()) as SuccessBody<SerializedAccount[]>
-        expect(body.data).toHaveLength(1)
-        expect(body.data[0]!.name).toBe('Checking')
+        expect(body.data).toHaveLength(2)
+        expect(body.data.map(({ name }) => name)).toEqual(['Checking', 'Main account'])
+        expect(body.data.find(({ name }) => name === 'Main account')?.isSystem).toBe(true)
     })
 
     it('rejects the removed includeArchived query parameter', async () => {
@@ -536,6 +659,45 @@ describe('Accounts API', () => {
         })
         expect(response.status).toBe(409)
         expect(accounts.some((account) => account.id === created.data.id)).toBe(true)
+    })
+
+    it('protects the renamed default account from deletion at every balance', async () => {
+        const list = await app.request('/api/v1/accounts', {
+            headers: authHeader(TOKEN_USER_1),
+        })
+        const body = (await list.json()) as SuccessBody<SerializedAccount[]>
+        const defaultAccount = body.data.find(({ isSystem }) => isSystem)!
+
+        const rename = await app.request(`/api/v1/accounts/${defaultAccount.id}`, {
+            method: 'PATCH',
+            headers: {
+                ...authHeader(TOKEN_USER_1),
+                'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({ name: 'Renamed default' }),
+        })
+        expect(rename.status).toBe(200)
+
+        for (const currentBalance of [0, 100, -100]) {
+            await app.request(`/api/v1/accounts/${defaultAccount.id}`, {
+                method: 'PATCH',
+                headers: {
+                    ...authHeader(TOKEN_USER_1),
+                    'Content-Type': 'application/json',
+                },
+                body: JSON.stringify({ currentBalance }),
+            })
+            const response = await app.request(`/api/v1/accounts/${defaultAccount.id}`, {
+                method: 'DELETE',
+                headers: authHeader(TOKEN_USER_1),
+            })
+            expect(response.status).toBe(409)
+            expect(((await response.json()) as ErrorBody).error).toMatchObject({
+                code: 'CONFLICT',
+                message: 'The default account cannot be deleted.',
+            })
+        }
+        expect(accounts.some((account) => account.id === defaultAccount.id)).toBe(true)
     })
 
     it('allows a positive goal on any account', async () => {

@@ -4,21 +4,29 @@ import { fromCents, serializeDecimal, toCents } from '../../shared/money/decimal
 import { getUtcMonthRange } from '../../shared/date/month.js'
 import { AppError } from '../../shared/errors/AppError.js'
 import { findTransactionsForMonth, findRecentTransactionsForMonth } from './summary.repository.js'
-import type { Transaction } from '@prisma/client'
+import type { SystemAccountKey, Transaction } from '@prisma/client'
 
 type Tx = Transaction & {
-    account?: { id: string; name: string; color: string; icon: string } | null
+    account?: {
+        id: string
+        name: string
+        color: string
+        icon: string
+        systemKey: SystemAccountKey | null
+    } | null
     fromAccount?: {
         id: string
         name?: string
         color?: string
         icon?: string
+        systemKey: SystemAccountKey | null
     } | null
     toAccount?: {
         id: string
         name?: string
         color?: string
         icon?: string
+        systemKey: SystemAccountKey | null
     } | null
     category?: {
         id: string
@@ -42,6 +50,7 @@ type AccountAgg = {
     name: string | null
     color: string | null
     icon: string | null
+    isSystem: boolean
     incomeTotalCents: bigint
     expenseTotalCents: bigint
     transferInTotalCents: bigint
@@ -55,6 +64,15 @@ const toIso = (d: unknown) => {
     return hasIso
         ? (d as { toISOString: () => string }).toISOString()
         : new Date(String(d)).toISOString()
+}
+
+const serializeAccountReference = (account: Tx['account']) => {
+    if (!account) return null
+    const { systemKey, ...publicAccount } = account
+    return {
+        ...publicAccount,
+        isSystem: systemKey !== null && systemKey !== undefined,
+    }
 }
 
 export const getMonthlySummary = async (
@@ -107,6 +125,8 @@ export const getMonthlySummary = async (
                         name: t.account?.name ?? null,
                         color: t.account?.color ?? null,
                         icon: t.account?.icon ?? null,
+                        isSystem:
+                            t.account?.systemKey !== null && t.account?.systemKey !== undefined,
                         incomeTotalCents: 0n,
                         expenseTotalCents: 0n,
                         transferInTotalCents: 0n,
@@ -145,6 +165,8 @@ export const getMonthlySummary = async (
                         name: t.account?.name ?? null,
                         color: t.account?.color ?? null,
                         icon: t.account?.icon ?? null,
+                        isSystem:
+                            t.account?.systemKey !== null && t.account?.systemKey !== undefined,
                         incomeTotalCents: 0n,
                         expenseTotalCents: 0n,
                         transferInTotalCents: 0n,
@@ -183,6 +205,9 @@ export const getMonthlySummary = async (
                         name: t.fromAccount?.name ?? null,
                         color: t.fromAccount?.color ?? null,
                         icon: t.fromAccount?.icon ?? null,
+                        isSystem:
+                            t.fromAccount?.systemKey !== null &&
+                            t.fromAccount?.systemKey !== undefined,
                         incomeTotalCents: 0n,
                         expenseTotalCents: 0n,
                         transferInTotalCents: 0n,
@@ -204,6 +229,8 @@ export const getMonthlySummary = async (
                         name: t.toAccount?.name ?? null,
                         color: t.toAccount?.color ?? null,
                         icon: t.toAccount?.icon ?? null,
+                        isSystem:
+                            t.toAccount?.systemKey !== null && t.toAccount?.systemKey !== undefined,
                         incomeTotalCents: 0n,
                         expenseTotalCents: 0n,
                         transferInTotalCents: 0n,
@@ -258,6 +285,7 @@ export const getMonthlySummary = async (
             name: a.name,
             color: a.color,
             icon: a.icon,
+            isSystem: a.isSystem,
             incomeTotal: fromCents(a.incomeTotalCents),
             expenseTotal: fromCents(a.expenseTotalCents),
             transferInTotal: fromCents(a.transferInTotalCents),
@@ -275,7 +303,7 @@ export const getMonthlySummary = async (
             note: t.note ?? null,
             accountId: t.accountId ?? null,
             categoryId: t.categoryId ?? null,
-            account: t.account ?? null,
+            account: serializeAccountReference(t.account),
             category: t.category ?? null,
         }))
 

@@ -55,3 +55,10 @@ npm run validate
 ```
 
 A test requiring a live database or real token must document that requirement explicitly and must not silently become part of the mocked default suite. Financial integration tests use PostgreSQL `Decimal(12,2)` values and assert user ownership, permanent deletion behavior, month boundaries, balances, and budget aggregation.
+
+The PostgreSQL suite also verifies concurrent default-account provisioning,
+existing-name collisions, protected deletion, and financial transaction
+behavior on the default account. Its migration regression test executes the
+committed default-account backfill against legacy account rows in an isolated
+schema, checking that existing values and references remain untouched and that
+new IDs and names avoid collisions.

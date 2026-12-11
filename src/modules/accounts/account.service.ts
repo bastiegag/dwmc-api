@@ -19,10 +19,12 @@ import {
 import type { CreateAccountInput, UpdateAccountInput } from './account.schema.js'
 
 const serializeAccount = (account: Account) => {
+    const { systemKey, ...publicAccount } = account
     return {
-        ...account,
+        ...publicAccount,
         currentBalance: Number(account.currentBalance),
         goal: account.goal !== null ? Number(account.goal) : null,
+        isSystem: systemKey !== null,
     }
 }
 
@@ -118,6 +120,9 @@ export const deleteAccount = async (authUser: AuthUser, id: string) => {
         const existing = await findByIdForUser(id, profile.id, tx)
         if (!existing) {
             throw new AppError('NOT_FOUND', 'Account not found', 404)
+        }
+        if (existing.systemKey === 'DEFAULT') {
+            throw new AppError('CONFLICT', 'The default account cannot be deleted.', 409)
         }
         if (toCents(existing.currentBalance) !== 0n) {
             throw new AppError('CONFLICT', 'Only accounts with a zero balance can be deleted', 409)

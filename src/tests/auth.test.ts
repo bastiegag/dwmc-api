@@ -22,6 +22,7 @@ vi.mock('../db/prisma.js', () => ({
         },
         section: { upsert: vi.fn() },
         category: { upsert: vi.fn() },
+        account: { findUnique: vi.fn(), findMany: vi.fn(), upsert: vi.fn() },
     },
 }))
 
@@ -39,6 +40,9 @@ describe('GET /api/v1/auth/me', () => {
         )
         vi.mocked(prisma.section.upsert).mockResolvedValue({ id: 'default-other' } as never)
         vi.mocked(prisma.category.upsert).mockResolvedValue({} as never)
+        vi.mocked(prisma.account.findUnique).mockResolvedValue(null as never)
+        vi.mocked(prisma.account.findMany).mockResolvedValue([] as never)
+        vi.mocked(prisma.account.upsert).mockResolvedValue({} as never)
     })
 
     it('returns 401 without an Authorization header', async () => {

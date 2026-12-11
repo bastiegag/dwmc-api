@@ -1,4 +1,6 @@
 import { beforeAll, beforeEach, afterAll, describe, expect, it } from 'vitest'
+import { randomUUID } from 'node:crypto'
+import { readFileSync } from 'node:fs'
 import { prisma } from '../db/prisma.js'
 import type { AppError } from '../shared/errors/AppError.js'
 import { getMonthlySummary } from '../modules/summary/summary.service.js'
@@ -93,8 +95,18 @@ describe('PostgreSQL persistence and domain integration', () => {
             include: { accounts: true },
         })
 
-        expect(profileOne?.accounts.map(({ id }) => id)).toEqual([accountOne.id])
-        expect(profileTwo?.accounts.map(({ id }) => id)).toEqual([accountTwo.id])
+        expect(
+            profileOne?.accounts.filter(({ systemKey }) => systemKey === null).map(({ id }) => id),
+        ).toEqual([accountOne.id])
+        expect(
+            profileTwo?.accounts.filter(({ systemKey }) => systemKey === null).map(({ id }) => id),
+        ).toEqual([accountTwo.id])
+        expect(
+            profileOne?.accounts.filter(({ systemKey }) => systemKey === 'DEFAULT'),
+        ).toHaveLength(1)
+        expect(
+            profileTwo?.accounts.filter(({ systemKey }) => systemKey === 'DEFAULT'),
+        ).toHaveLength(1)
         expect(
             await prisma.account.findFirst({
                 where: { id: accountTwo.id, userProfileId: profileOne?.id },
@@ -127,18 +139,271 @@ describe('PostgreSQL persistence and domain integration', () => {
             sectionId: otherSections[0]?.id,
         })
 
-        await expect(
-            updateSection(userOne, otherSections[0]!.id, { name: 'Renamed' }),
-        ).rejects.toMatchObject({ statusCode: 409 } satisfies Partial<AppError>)
+        const defaultAccounts = await prisma.account.findMany({
+            where: { userProfileId: profile.id, systemKey: 'DEFAULT' },
+        })
+        expect(defaultAccounts).toHaveLength(1)
+        const defaultAccount = defaultAccounts[0]!
+        expect(defaultAccount).toMatchObject({
+            name: 'Main account',
+            goal: null,
+            color: 'primary',
+            icon: 'wallet',
+        })
+        expect(Number(defaultAccount.currentBalance)).toBe(0)
+
+        const customized = await updateAccount(userOne, defaultAccount.id, {
+            name: 'Everyday',
+            currentBalance: 42.5,
+            goal: 500,
+            color: 'success',
+            icon: 'bank',
+        })
+        expect(customized).toMatchObject({ id: defaultAccount.id, isSystem: true })
+        await getOrCreateUserProfile(userOne)
+        const persistedDefault = await prisma.account.findUnique({
+            where: { id: defaultAccount.id },
+        })
+        expect(persistedDefault).toMatchObject({
+            id: defaultAccount.id,
+            userProfileId: profile.id,
+            name: 'Everyday',
+            color: 'success',
+            icon: 'bank',
+            systemKey: 'DEFAULT',
+        })
+        expect(Number(persistedDefault?.currentBalance)).toBe(42.5)
+        expect(Number(persistedDefault?.goal)).toBe(500)
+
+        const renamedSection = await updateSection(userOne, otherSections[0]!.id, {
+            name: 'Renamed',
+        })
+        expect(renamedSection).toMatchObject({
+            id: otherSections[0]!.id,
+            name: 'Renamed',
+            isSystem: true,
+        })
         await expect(deleteSection(userOne, otherSections[0]!.id)).rejects.toMatchObject({
             statusCode: 409,
         } satisfies Partial<AppError>)
+        const renamedCategory = await updateCategory(userOne, uncategorized[0]!.id, {
+            name: 'Default category',
+            icon: 'gift',
+            sectionId: otherSections[0]!.id,
+        })
+        expect(renamedCategory).toMatchObject({
+            id: uncategorized[0]!.id,
+            name: 'Default category',
+            icon: 'gift',
+            sectionId: otherSections[0]!.id,
+            isSystem: true,
+        })
+        const alternateSection = await createSection(userOne, {
+            name: 'Alternate default section target',
+            color: 'info',
+        })
         await expect(
-            updateCategory(userOne, uncategorized[0]!.id, { sectionId: otherSections[0]!.id }),
+            updateCategory(userOne, uncategorized[0]!.id, { sectionId: alternateSection.id }),
         ).rejects.toMatchObject({ statusCode: 409 } satisfies Partial<AppError>)
         await expect(deleteCategory(userOne, uncategorized[0]!.id)).rejects.toMatchObject({
             statusCode: 409,
         } satisfies Partial<AppError>)
+    })
+
+    it('provisions a missing default account without promoting or changing an ordinary account', async () => {
+        const profile = await prisma.userProfile.create({
+            data: {
+                authUserId: 'legacy-account-name-user',
+                accounts: {
+                    create: {
+                        id: 'default-account-legacy-account-name-user',
+                        name: 'Main account',
+                        currentBalance: 123.45,
+                        goal: 600,
+                        color: 'warning',
+                        icon: 'cash',
+                    },
+                },
+            },
+            include: { accounts: true },
+        })
+        const ordinaryAccount = profile.accounts[0]!
+
+        await getOrCreateUserProfile({
+            id: profile.authUserId,
+            email: 'legacy@example.com',
+        })
+        const provisioned = await prisma.account.findMany({
+            where: { userProfileId: profile.id },
+            orderBy: { name: 'asc' },
+        })
+
+        expect(provisioned).toHaveLength(2)
+        const preservedOrdinary = provisioned.find(({ id }) => id === ordinaryAccount.id)
+        expect(preservedOrdinary).toMatchObject({
+            id: ordinaryAccount.id,
+            name: 'Main account',
+            color: 'warning',
+            icon: 'cash',
+            systemKey: null,
+        })
+        expect(Number(preservedOrdinary?.goal)).toBe(600)
+        expect(Number(preservedOrdinary?.currentBalance)).toBe(123.45)
+        const defaultAccount = provisioned.find(({ systemKey }) => systemKey === 'DEFAULT')
+        expect(defaultAccount).toMatchObject({
+            name: 'Main account (2)',
+            goal: null,
+            color: 'primary',
+            icon: 'wallet',
+        })
+        expect(Number(defaultAccount?.currentBalance)).toBe(0)
+
+        await getOrCreateUserProfile({ id: profile.authUserId })
+        expect(
+            await prisma.account.count({
+                where: { userProfileId: profile.id, systemKey: 'DEFAULT' },
+            }),
+        ).toBe(1)
+    })
+
+    it('backfills legacy profiles with collision-safe IDs and names', async () => {
+        const migrationPath = new URL(
+            '../../prisma/migrations/20261211120000_add_protected_default_account/migration.sql',
+            import.meta.url,
+        )
+        const migrationSql = readFileSync(migrationPath, 'utf8')
+        const backfillStart = migrationSql.indexOf('DO $$')
+        if (backfillStart < 0) throw new Error('Default account backfill block is missing')
+        const ddlStatements = migrationSql
+            .slice(0, backfillStart)
+            .split(';')
+            .map((statement) => statement.trim())
+            .filter(Boolean)
+        const backfillSql = migrationSql.slice(backfillStart).trim()
+        const schemaName = `account_backfill_${randomUUID().replaceAll('-', '')}`
+
+        await prisma.$transaction(async (tx) => {
+            await tx.$executeRawUnsafe(`CREATE SCHEMA "${schemaName}"`)
+            await tx.$executeRawUnsafe(`SET LOCAL search_path TO "${schemaName}"`)
+            await tx.$executeRawUnsafe('CREATE TABLE "UserProfile" ("id" TEXT PRIMARY KEY)')
+            await tx.$executeRawUnsafe(`
+                CREATE TABLE "Account" (
+                    "id" TEXT PRIMARY KEY,
+                    "userProfileId" TEXT NOT NULL,
+                    "name" TEXT NOT NULL,
+                    "currentBalance" DECIMAL(12, 2) NOT NULL DEFAULT 0,
+                    "goal" DECIMAL(12, 2),
+                    "color" TEXT NOT NULL,
+                    "icon" TEXT NOT NULL,
+                    "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    "updatedAt" TIMESTAMP(3) NOT NULL,
+                    UNIQUE ("userProfileId", "name")
+                )
+            `)
+            await tx.$executeRawUnsafe(`
+                CREATE TABLE "Transaction" (
+                    "id" TEXT PRIMARY KEY,
+                    "accountId" TEXT REFERENCES "Account"("id") ON DELETE SET NULL
+                )
+            `)
+            await tx.$executeRaw`
+                INSERT INTO "UserProfile" ("id")
+                VALUES ('legacy-account-name-user'), ('empty-legacy-user')
+            `
+            await tx.$executeRaw`
+                INSERT INTO "Account" (
+                    "id", "userProfileId", "name", "currentBalance", "goal",
+                    "color", "icon", "createdAt", "updatedAt"
+                )
+                VALUES (
+                    'default-account-legacy-account-name-user',
+                    'legacy-account-name-user',
+                    'Main account',
+                    123.45,
+                    600,
+                    'warning',
+                    'cash',
+                    CURRENT_TIMESTAMP,
+                    CURRENT_TIMESTAMP
+                )
+            `
+            await tx.$executeRaw`
+                INSERT INTO "Transaction" ("id", "accountId")
+                VALUES ('legacy-transaction', 'default-account-legacy-account-name-user')
+            `
+            for (const statement of ddlStatements) {
+                await tx.$executeRawUnsafe(statement)
+            }
+            await tx.$executeRawUnsafe(backfillSql)
+
+            const existing = await tx.$queryRaw<
+                Array<{
+                    id: string
+                    name: string
+                    currentBalance: string
+                    goal: string | null
+                    color: string
+                    icon: string
+                    systemKey: string | null
+                }>
+            >`
+                SELECT
+                    "id",
+                    "name",
+                    "currentBalance"::text AS "currentBalance",
+                    "goal"::text AS "goal",
+                    "color",
+                    "icon",
+                    "systemKey"
+                FROM "Account"
+                WHERE "userProfileId" = 'legacy-account-name-user'
+                ORDER BY "name"
+            `
+            expect(existing).toHaveLength(2)
+            expect(existing).toContainEqual(
+                expect.objectContaining({
+                    id: 'default-account-legacy-account-name-user',
+                    name: 'Main account',
+                    currentBalance: '123.45',
+                    goal: '600.00',
+                    color: 'warning',
+                    icon: 'cash',
+                    systemKey: null,
+                }),
+            )
+            expect(existing.find(({ systemKey }) => systemKey === 'DEFAULT')).toMatchObject({
+                id: 'default-account-legacy-account-name-user-2',
+                name: 'Main account (2)',
+                currentBalance: '0.00',
+                goal: null,
+                color: 'primary',
+                icon: 'wallet',
+                systemKey: 'DEFAULT',
+            })
+
+            const emptyProfile = await tx.$queryRaw<
+                Array<{ id: string; name: string; systemKey: string }>
+            >`
+                SELECT "id", "name", "systemKey"
+                FROM "Account"
+                WHERE "userProfileId" = 'empty-legacy-user'
+            `
+            expect(emptyProfile).toEqual([
+                expect.objectContaining({
+                    id: 'default-account-empty-legacy-user',
+                    name: 'Main account',
+                    systemKey: 'DEFAULT',
+                }),
+            ])
+            expect(
+                await tx.$queryRaw<Array<{ accountId: string | null }>>`
+                    SELECT "accountId"
+                    FROM "Transaction"
+                    WHERE "id" = 'legacy-transaction'
+                `,
+            ).toEqual([{ accountId: 'default-account-legacy-account-name-user' }])
+            await tx.$executeRawUnsafe(`DROP SCHEMA "${schemaName}" CASCADE`)
+        })
     })
 
     it('deletes only zero-balance accounts and keeps transactions with null account references', async () => {
@@ -190,6 +455,25 @@ describe('PostgreSQL persistence and domain integration', () => {
             statusCode: 409,
         } satisfies Partial<AppError>)
         expect(await prisma.account.findUnique({ where: { id: nonzero.id } })).not.toBeNull()
+    })
+
+    it('protects the renamed default account from deletion at every balance', async () => {
+        const profile = await getOrCreateUserProfile(userOne)
+        const defaultAccount = await prisma.account.findFirstOrThrow({
+            where: { userProfileId: profile.id, systemKey: 'DEFAULT' },
+        })
+        await updateAccount(userOne, defaultAccount.id, { name: 'Renamed default account' })
+
+        for (const currentBalance of [0, 100, -100]) {
+            await updateAccount(userOne, defaultAccount.id, { currentBalance })
+            await expect(deleteAccount(userOne, defaultAccount.id)).rejects.toMatchObject({
+                statusCode: 409,
+                message: 'The default account cannot be deleted.',
+            } satisfies Partial<AppError>)
+            expect(
+                await prisma.account.findUnique({ where: { id: defaultAccount.id } }),
+            ).not.toBeNull()
+        }
     })
 
     it('moves section categories into Other with deterministic names and preserved references', async () => {
@@ -797,7 +1081,7 @@ describe('PostgreSQL persistence and domain integration', () => {
         await updateTransaction(userOne, expense.id, { accountId: other.id })
         await updateTransaction(userOne, expense.id, { merchant: 'Metadata only' })
 
-        expect((await getAccountById(userOne, checking.id)).currentBalance).toBe(105)
+        expect((await getAccountById(userOne, checking.id)).currentBalance).toBe(110)
         expect((await getAccountById(userOne, other.id)).currentBalance).toBe(0)
 
         await deleteTransaction(userOne, expense.id)
@@ -816,16 +1100,85 @@ describe('PostgreSQL persistence and domain integration', () => {
         })
         await updateTransaction(userOne, transfer.id, { toAccountId: other.id })
         expect((await getAccountById(userOne, savings.id)).currentBalance).toBe(20)
-        expect((await getAccountById(userOne, other.id)).currentBalance).toBe(15)
+        expect((await getAccountById(userOne, other.id)).currentBalance).toBe(10)
 
         await updateTransaction(userOne, transfer.id, { amount: 5 })
         expect((await getAccountById(userOne, checking.id)).currentBalance).toBe(105)
-        expect((await getAccountById(userOne, other.id)).currentBalance).toBe(5)
+        expect((await getAccountById(userOne, other.id)).currentBalance).toBe(0)
 
         await deleteTransaction(userOne, transfer.id)
-        expect((await getAccountById(userOne, checking.id)).currentBalance).toBe(105)
+        expect((await getAccountById(userOne, checking.id)).currentBalance).toBe(110)
         expect((await getAccountById(userOne, other.id)).currentBalance).toBe(-5)
         expect(await prisma.transaction.findUnique({ where: { id: income.id } })).not.toBeNull()
+    })
+
+    it('applies financial transactions and manual balance edits to the default account', async () => {
+        const profile = await getOrCreateUserProfile(userOne)
+        const defaultAccount = await prisma.account.findFirstOrThrow({
+            where: { userProfileId: profile.id, systemKey: 'DEFAULT' },
+        })
+        const ordinaryAccount = await createAccount(userOne, {
+            name: 'Transfer destination',
+            color: 'secondary',
+            icon: 'wallet',
+        })
+
+        const income = await createTransaction(userOne, {
+            type: 'INCOME',
+            amount: 40,
+            date: '2026-11-02',
+            accountId: defaultAccount.id,
+            categoryId: null,
+        })
+        const expense = await createTransaction(userOne, {
+            type: 'EXPENSE',
+            amount: 10,
+            date: '2026-11-03',
+            accountId: defaultAccount.id,
+            categoryId: null,
+        })
+        const transfer = await createTransaction(userOne, {
+            type: 'TRANSFER',
+            amount: 8,
+            date: '2026-11-04',
+            fromAccountId: defaultAccount.id,
+            toAccountId: ordinaryAccount.id,
+        })
+        expect((await getAccountById(userOne, defaultAccount.id)).currentBalance).toBe(22)
+        expect((await getAccountById(userOne, ordinaryAccount.id)).currentBalance).toBe(8)
+
+        await updateTransaction(userOne, transfer.id, { amount: 12 })
+        expect((await getAccountById(userOne, defaultAccount.id)).currentBalance).toBe(18)
+        expect((await getAccountById(userOne, ordinaryAccount.id)).currentBalance).toBe(12)
+
+        const summaryBeforeManualEdit = await getMonthlySummary(userOne, { month: '2026-11' })
+        expect(summaryBeforeManualEdit.totals).toMatchObject({
+            incomeTotal: 40,
+            expenseTotal: 10,
+            transferTotal: 12,
+            transactionCount: 3,
+        })
+        const manualUpdate = await updateAccount(userOne, defaultAccount.id, {
+            currentBalance: 100.25,
+            goal: 250,
+        })
+        expect(manualUpdate).toMatchObject({
+            isSystem: true,
+            currentBalance: 100.25,
+            goal: 250,
+        })
+        expect((await getMonthlySummary(userOne, { month: '2026-11' })).totals).toEqual(
+            summaryBeforeManualEdit.totals,
+        )
+
+        await deleteTransaction(userOne, transfer.id)
+        expect((await getAccountById(userOne, defaultAccount.id)).currentBalance).toBe(112.25)
+        expect((await getAccountById(userOne, ordinaryAccount.id)).currentBalance).toBe(0)
+        await deleteTransaction(userOne, expense.id)
+        expect((await getAccountById(userOne, defaultAccount.id)).currentBalance).toBe(122.25)
+        await deleteTransaction(userOne, income.id)
+        expect((await getAccountById(userOne, defaultAccount.id)).currentBalance).toBe(82.25)
+        expect(await prisma.account.count({ where: { systemKey: 'DEFAULT' } })).toBe(1)
     })
 
     it('rolls back a transaction when its account balance exceeds Decimal(12,2)', async () => {

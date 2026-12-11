@@ -46,6 +46,7 @@ vi.mock('../db/prisma.js', () => ({
             update: vi.fn(),
             updateMany: vi.fn(),
         },
+        account: { findUnique: vi.fn(), findMany: vi.fn(), upsert: vi.fn() },
     },
 }))
 
@@ -114,6 +115,9 @@ const configurePrismaMocks = () => {
     })
     ;(prisma.section.upsert as any).mockResolvedValue({ id: 'default-other' })
     ;(prisma.category.upsert as any).mockResolvedValue({})
+    ;(prisma.account.findUnique as any).mockResolvedValue(null)
+    ;(prisma.account.findMany as any).mockResolvedValue([])
+    ;(prisma.account.upsert as any).mockResolvedValue({})
     ;(prisma.userProfile.upsert as any).mockImplementation(
         async ({ where, update, create }: any) => {
             const existing = profilesByAuthUserId.get(where.authUserId)

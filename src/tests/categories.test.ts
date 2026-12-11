@@ -47,6 +47,7 @@ vi.mock('../db/prisma.js', () => ({
             updateMany: vi.fn(),
             delete: vi.fn(),
         },
+        account: { findUnique: vi.fn(), findMany: vi.fn(), upsert: vi.fn() },
         transaction: { updateMany: vi.fn() },
         budget: { deleteMany: vi.fn() },
     },
@@ -107,6 +108,9 @@ const configurePrismaMocks = () => {
     ;(prisma.$transaction as any).mockImplementation(async (callback: any) => callback(prisma))
     ;(prisma.section.upsert as any).mockResolvedValue({ id: 'default-other' })
     ;(prisma.category.upsert as any).mockResolvedValue({})
+    ;(prisma.account.findUnique as any).mockResolvedValue(null)
+    ;(prisma.account.findMany as any).mockResolvedValue([])
+    ;(prisma.account.upsert as any).mockResolvedValue({})
     ;(prisma.transaction.updateMany as any).mockResolvedValue({ count: 0 })
     ;(prisma.budget.deleteMany as any).mockResolvedValue({ count: 0 })
     ;(prisma.userProfile.upsert as any).mockImplementation(

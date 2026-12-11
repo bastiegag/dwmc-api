@@ -18,9 +18,9 @@ type FindManyOptions = {
 }
 
 export const transactionInclude = {
-    account: { select: { id: true, name: true, color: true, icon: true } },
-    fromAccount: { select: { id: true, name: true, color: true, icon: true } },
-    toAccount: { select: { id: true, name: true, color: true, icon: true } },
+    account: { select: { id: true, name: true, color: true, icon: true, systemKey: true } },
+    fromAccount: { select: { id: true, name: true, color: true, icon: true, systemKey: true } },
+    toAccount: { select: { id: true, name: true, color: true, icon: true, systemKey: true } },
     category: { select: { id: true, name: true, icon: true, sectionId: true } },
 } satisfies Prisma.TransactionInclude
 
