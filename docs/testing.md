@@ -24,6 +24,28 @@ never targets the development database. Missing authorization is rejected
 before database initialization. The suite never uses Supabase. CI
 provisions a separate PostgreSQL service and runs the same guarded command.
 
+### Failed integration migration recovery
+
+The runner does not reset or drop databases. If migration deployment fails,
+verify the local PostgreSQL host and port, confirm the exact target is
+`dwmc_api_test`, inspect its migration history and application-table contents,
+check for active connections, and preserve any data that must be retained. Do
+not mark a failed migration as applied or edit committed migration files.
+
+Only after confirming the database is exclusively for integration tests, and
+receiving explicit authorization to discard its contents, drop and recreate
+that database. Set `PGADMIN` and `PGOWNER` to the verified local roles first:
+
+```bash
+dropdb --if-exists --host localhost --port 5432 --username "$PGADMIN" dwmc_api_test
+createdb --host localhost --port 5432 --username "$PGADMIN" --owner "$PGOWNER" dwmc_api_test
+```
+
+Then set `NODE_ENV=test`, `DWMC_INTEGRATION_TEST=1`, and a local
+`DATABASE_URL` targeting exactly `dwmc_api_test`, and run
+`npm run test:integration`. It deploys committed migrations before executing
+the suite. Never target `dwmc_api` or a production database for recovery.
+
 ## Test Priorities
 
 Prioritize:
