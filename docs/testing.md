@@ -2,7 +2,7 @@
 
 ## Stack and Setup
 
-Vitest runs the backend tests. Tests live under `src/tests/` and use `src/tests/setup.ts`. Prisma and Supabase are mocked with `vi.mock()`, so the normal suite does not need a running database or real Supabase credentials.
+Vitest runs the backend tests. Tests live under `src/tests/` and use `src/tests/setup.ts`. Prisma and Supabase are mocked with `vi.mock()`, so the normal suite does not need a running database or real Supabase credentials. Prisma Client generation runs before typechecking and unit tests; it requires a `DATABASE_URL` value for CLI configuration but does not connect to PostgreSQL. The CI quality job supplies a non-connectable URL for this purpose.
 
 The separate `src/integration-tests/` suite uses a real PostgreSQL database
 with committed Prisma migrations. It requires `NODE_ENV=test`, the exact
@@ -17,7 +17,10 @@ npm run test:integration
 ```
 
 The runner creates the database when missing, applies migrations, and then
-runs the suite. The configured role needs
+runs the suite. It validates the integration safety settings before generating
+the client or opening an administrative connection. The explicit test
+`DATABASE_URL` takes precedence over `.env`, and is never replaced with the
+development URL. The configured role needs
 `CREATEDB` permission for first-time initialization; otherwise create the
 dedicated database manually. Cleanup is guarded by the same safety checks and
 never targets the development database. Missing authorization is rejected

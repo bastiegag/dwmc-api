@@ -48,6 +48,11 @@ npm run db:migrate
 npm run dev
 ```
 
+Prisma 7 generates its Git-ignored client under `src/generated/prisma/`.
+Development, typecheck, test, build, and seed scripts generate it automatically;
+see [Database](docs/database.md) for Prisma configuration and connection
+details.
+
 Before starting the API, set these values in `.env`:
 
 ```dotenv
@@ -89,11 +94,12 @@ npm run db:reset
 npm run db:seed
 ```
 
-`npm run db:migrate` applies the current initial migration to a fresh local
-database. The repository currently keeps one initial migration; it is not an
-upgrade path for databases with the former migration history. Commit schema
-changes and migrations together. The normal test suite mocks Prisma and
-Supabase and does not require live credentials or a running database.
+`npm run db:migrate` applies the committed migrations to a fresh local database.
+The history contains the initial schema migration and the additive
+default-account migration; it is not an upgrade path for databases with the
+former migration history. Commit schema changes and migrations together. The
+normal test suite mocks Prisma and Supabase and does not require live
+credentials or a running database.
 
 The isolated PostgreSQL integration suite uses the exact dedicated
 `dwmc_api_test` database. `npm run test:integration` verifies that the local

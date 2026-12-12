@@ -1,5 +1,4 @@
-import type { Prisma, TransactionType } from '@prisma/client'
-import type { PrismaClient } from '@prisma/client'
+import type { Prisma, PrismaClient, TransactionType } from '../../generated/prisma/client.js'
 import { prisma } from '../../db/prisma.js'
 
 type TransactionQueryClient = PrismaClient | Prisma.TransactionClient

@@ -1,6 +1,4 @@
-import { PrismaClient } from '@prisma/client'
-
-const prisma = new PrismaClient()
+import { prisma } from '../src/db/prisma.js'
 
 async function main() {
     console.log('🌱 Seeding database...')
@@ -15,6 +13,6 @@ async function main() {
 main()
     .catch((e) => {
         console.error(e)
-        process.exit(1)
+        process.exitCode = 1
     })
     .finally(() => prisma.$disconnect())

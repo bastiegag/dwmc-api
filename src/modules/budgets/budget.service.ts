@@ -1,5 +1,5 @@
 import type { AuthUser } from '../../types/app.js'
-import { Prisma, type Prisma as PrismaTypes } from '@prisma/client'
+import { Prisma, type Prisma as PrismaTypes } from '../../generated/prisma/client.js'
 import { AppError } from '../../shared/errors/AppError.js'
 import { getOrCreateUserProfile } from '../auth/auth.service.js'
 import { fromCents, toCents } from '../../shared/money/decimal.js'

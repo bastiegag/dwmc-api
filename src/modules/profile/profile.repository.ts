@@ -1,4 +1,4 @@
-import type { Prisma } from '@prisma/client'
+import type { Prisma } from '../../generated/prisma/client.js'
 import { prisma } from '../../db/prisma.js'
 import type { UpdateProfileInput } from './profile.schema.js'
 

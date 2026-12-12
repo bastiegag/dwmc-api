@@ -1,5 +1,5 @@
 import type { AuthUser } from '../../types/app.js'
-import type { Category } from '@prisma/client'
+import type { Category } from '../../generated/prisma/client.js'
 import { AppError } from '../../shared/errors/AppError.js'
 import { getOrCreateUserProfile } from '../auth/auth.service.js'
 import { findByIdForUser as findSectionByIdForUser } from '../sections/section.repository.js'

@@ -22,6 +22,13 @@ Set `NODE_ENV=development`, the local `DATABASE_URL`, `APP_ORIGIN`,
 `SUPABASE_URL`, and `SUPABASE_ANON_KEY` in `.env`. Use only the publishable
 Supabase anon key; never use or commit a service-role key.
 
+Prisma CLI configuration is in `prisma.config.ts`; it loads `.env`, while an
+explicit process environment value takes precedence. Prisma 7.10.1 generates
+the client into the Git-ignored `src/generated/prisma/` directory. The `dev`,
+`typecheck`, `test`, `build`, and `db:seed` npm scripts generate it before
+running. Generation does not connect to PostgreSQL, but the Prisma CLI still
+needs a `DATABASE_URL` value.
+
 The API listens on `http://localhost:3000`. `GET /health` and `GET /ready` are
 public; authenticated resources are under `/api/v1`.
 
@@ -31,11 +38,16 @@ public; authenticated resources are under `/api/v1`.
 | --------------------- | ------------------------------------------------------ |
 | `npm run dev`         | Start the development server with reload               |
 | `npm run validate`    | Run formatting, lint, typecheck, unit tests, and build |
-| `npm run db:generate` | Generate the Prisma client                             |
+| `npm run db:generate` | Explicitly generate the Prisma client                  |
 | `npm run db:migrate`  | Create/apply a local development migration             |
 | `npm run db:studio`   | Open Prisma Studio                                     |
 | `npm run db:reset`    | Reset the local development database                   |
-| `npm run db:seed`     | Seed development data                                  |
+| `npm run db:seed`     | Generate the client and seed development data          |
+
+Prisma 7 no longer generates the client automatically after migrations.
+Run `npm run db:generate` after changing the schema or applying a migration
+before using the updated client. Seeding is also explicit; run
+`npm run db:seed` when development seed data is needed.
 
 `db:reset` is destructive and is only for the local development database.
 Integration database operations use the separate guarded workflow documented in

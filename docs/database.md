@@ -63,6 +63,27 @@ postgresql://postgres:postgres@localhost:5432/dwmc_api?schema=public
 Do not put real credentials in committed files. You may use another local
 PostgreSQL installation by changing `DATABASE_URL` in `.env`.
 
+## Prisma client and connection
+
+The project uses Prisma ORM 7.10.1. `prisma.config.ts` configures the schema,
+migrations, seed command, and Prisma CLI database URL. It loads `.env`; an
+explicit process environment value takes precedence. The Prisma schema uses
+the `prisma-client` generator, which writes the generated client to
+`src/generated/prisma/`. This generated directory is ignored by Git and must be
+created with `npm run db:generate`. Import the Prisma client, namespace, model
+types, enums, Decimal, and error classes from the generated client rather than
+from `@prisma/client`.
+
+The application and seed script share the client factory in
+`src/db/create-prisma-client.ts`, which initializes `PrismaClient` with the
+official `@prisma/adapter-pg` PostgreSQL driver adapter. The factory passes the
+URL's PostgreSQL schema separately to the adapter and preserves other
+connection URL options. It sets a 5-second connection timeout and a 5-minute
+idle timeout; the `pg` pool maximum remains its default. Application startup
+still validates `DATABASE_URL`, reuses the development singleton, and
+disconnects through the existing shutdown lifecycle. Client generation needs
+a `DATABASE_URL` value but does not connect to the database.
+
 Integration tests use a separate database named exactly `dwmc_api_test`.
 The integration command must explicitly set `NODE_ENV=test`,
 `DWMC_INTEGRATION_TEST=1`, and a local `DATABASE_URL` targeting this database.
@@ -101,12 +122,13 @@ section organization.
 
 ## Migration workflow
 
-`prisma/migrations` contains one initial migration generated from the current
-schema. It is intended for a fresh local database:
+`prisma/migrations` contains the initial schema migration and the additive
+default-account migration. The committed history is intended for a fresh local
+database:
 
 ```bash
-npm run db:generate
 npm run db:migrate
+npm run db:generate
 npm run db:studio
 ```
 
@@ -118,8 +140,11 @@ migration; introduce a separately reviewed forward migration and baselining
 plan before changing such a database.
 
 For future schema changes, edit `prisma/schema.prisma`, create and apply a
-local development migration with `npm run db:migrate`, regenerate the client
-when needed, and commit the schema and migration together. The protected
+local development migration with `npm run db:migrate`, then explicitly run
+`npm run db:generate` before using the updated client. Prisma 7 does not
+automatically generate the client after migrations. Run `npm run db:seed`
+separately when seed data is needed; migrations do not seed automatically.
+Commit the schema and migration together. The protected
 default-account migration is additive: it adds nullable system identity and a
 per-profile unique constraint, then backfills existing profiles with a zero
 balance, collision-safe account ID, and the first available `Main account`

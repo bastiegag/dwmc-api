@@ -1,4 +1,4 @@
-import type { Category, Section } from '@prisma/client'
+import type { Category, Section } from '../../generated/prisma/client.js'
 import type { AuthUser } from '../../types/app.js'
 import { AppError } from '../../shared/errors/AppError.js'
 import { getOrCreateUserProfile } from '../auth/auth.service.js'

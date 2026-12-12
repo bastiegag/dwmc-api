@@ -9,30 +9,38 @@
         "node": "24.x"
     },
     "scripts": {
+        "predev": "npm run db:generate",
         "dev": "tsx watch src/server.ts",
+        "prebuild": "npm run db:generate",
         "build": "tsc",
         "start": "node dist/server.js",
         "prepare": "husky || true",
         "typecheck": "tsc --noEmit",
+        "pretypecheck": "npm run db:generate",
         "lint": "eslint . --max-warnings 0",
         "lint:fix": "eslint . --fix",
         "format": "prettier --write .",
         "format:check": "prettier --check .",
+        "pretest": "npm run db:generate",
         "test": "vitest run",
         "test:integration": "tsx scripts/test-integration.ts",
+        "pretest:watch": "npm run db:generate",
         "test:watch": "vitest",
+        "pretest:coverage": "npm run db:generate",
         "test:coverage": "vitest run --coverage",
         "validate": "npm run format:check && npm run lint && npm run typecheck && npm run test && npm run build",
         "db:generate": "prisma generate",
         "db:migrate": "prisma migrate dev",
         "db:studio": "prisma studio",
         "db:reset": "prisma migrate reset",
+        "predb:seed": "npm run db:generate",
         "db:seed": "tsx prisma/seed.ts",
         "commitlint": "commitlint --edit"
     },
     "dependencies": {
         "@hono/node-server": "^2.1.6",
-        "@prisma/client": "^5.22.0",
+        "@prisma/adapter-pg": "^7.10.1",
+        "@prisma/client": "^7.10.1",
         "@supabase/supabase-js": "^2.118.0",
         "dotenv": "^18.0.9",
         "hono": "^4.13.16",
@@ -47,17 +55,17 @@
         "eslint-config-prettier": "^10.1.8",
         "husky": "^9.1.7",
         "prettier": "^3.9.10",
-        "prisma": "^5.22.0",
+        "prisma": "^7.10.1",
         "tsx": "^4.23.15",
         "typescript": "^5.9.3",
         "typescript-eslint": "^8.72.1",
         "vitest": "^5.1.0"
     },
     "allowScripts": {
-        "@prisma/client@5.22.0": true,
-        "@prisma/engines@5.22.0": true,
+        "@prisma/client@7.10.1": true,
+        "@prisma/engines@7.10.1": true,
         "esbuild@0.28.2": true,
         "fsevents@2.3.3": true,
-        "prisma@5.22.0": true
+        "prisma@7.10.1": true
     }
 }

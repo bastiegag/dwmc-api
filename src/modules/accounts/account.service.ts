@@ -1,4 +1,4 @@
-import type { Account } from '@prisma/client'
+import type { Account } from '../../generated/prisma/client.js'
 import type { AuthUser } from '../../types/app.js'
 import { AppError } from '../../shared/errors/AppError.js'
 import { toCents } from '../../shared/money/decimal.js'

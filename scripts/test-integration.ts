@@ -14,13 +14,24 @@ const testDatabase = assertSafeIntegrationDatabase({
     nodeEnv,
 })
 
+const environment = {
+    ...process.env,
+    DATABASE_URL: testDatabase.toString(),
+    DWMC_INTEGRATION_TEST: integrationFlag,
+    NODE_ENV: nodeEnv,
+}
+const command = process.platform === 'win32' ? 'npx.cmd' : 'npx'
+const generate = spawnSync(command, ['prisma', 'generate'], {
+    env: environment,
+    stdio: 'inherit',
+})
+if (generate.status !== 0) process.exit(generate.status ?? 1)
+
 const adminDatabaseUrl = new URL(testDatabase)
 adminDatabaseUrl.pathname = '/postgres'
 
-const { PrismaClient } = await import('@prisma/client')
-const adminPrisma = new PrismaClient({
-    datasources: { db: { url: adminDatabaseUrl.toString() } },
-})
+const { createPrismaClient } = await import('../src/db/create-prisma-client.js')
+const adminPrisma = createPrismaClient(adminDatabaseUrl.toString())
 
 try {
     const result = await adminPrisma.$queryRaw<Array<{ exists: boolean }>>`
@@ -40,14 +51,6 @@ try {
 } finally {
     await adminPrisma.$disconnect()
 }
-
-const environment = {
-    ...process.env,
-    DATABASE_URL: testDatabase.toString(),
-    DWMC_INTEGRATION_TEST: integrationFlag,
-    NODE_ENV: nodeEnv,
-}
-const command = process.platform === 'win32' ? 'npx.cmd' : 'npx'
 
 for (const args of [
     ['prisma', 'migrate', 'deploy'],

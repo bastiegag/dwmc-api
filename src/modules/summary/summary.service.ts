@@ -4,7 +4,7 @@ import { fromCents, serializeDecimal, toCents } from '../../shared/money/decimal
 import { getUtcMonthRange } from '../../shared/date/month.js'
 import { AppError } from '../../shared/errors/AppError.js'
 import { findTransactionsForMonth, findRecentTransactionsForMonth } from './summary.repository.js'
-import type { SystemAccountKey, Transaction } from '@prisma/client'
+import type { SystemAccountKey, Transaction } from '../../generated/prisma/client.js'
 
 type Tx = Transaction & {
     account?: {
