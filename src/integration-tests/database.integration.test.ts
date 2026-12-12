@@ -2,7 +2,7 @@ import { beforeAll, beforeEach, afterAll, describe, expect, it } from 'vitest'
 import { randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { prisma } from '../db/prisma.js'
-import type { AppError } from '../shared/errors/AppError.js'
+import { AppError } from '../shared/errors/AppError.js'
 import { getMonthlySummary } from '../modules/summary/summary.service.js'
 import {
     createAccount,
@@ -911,24 +911,71 @@ describe('PostgreSQL persistence and domain integration', () => {
             }),
             deleteBudgetSection(userOne, removablePlan.id),
         ])
-        if (creation.status === 'rejected') {
-            expect(creation.reason).toMatchObject({ statusCode: 409 })
-        }
-        if (deletion.status === 'rejected') {
-            expect(deletion.reason).toMatchObject({ statusCode: 409 })
-        }
-        const persistedBudget = await prisma.budget.findFirst({
+        expect(creation.status === 'fulfilled').not.toBe(deletion.status === 'fulfilled')
+
+        const persistedBudgets = await prisma.budget.findMany({
             where: {
                 userProfile: { authUserId: userOne.id },
                 categoryId: category.id,
                 month: '2026-12',
             },
+            include: { userProfile: { select: { authUserId: true } } },
         })
-        const persistedPlan = await prisma.budgetSection.findUnique({
-            where: { id: removablePlan.id },
+        const persistedPlan = await prisma.budgetSection.findFirst({
+            where: {
+                id: removablePlan.id,
+                userProfile: { authUserId: userOne.id },
+                month: '2026-12',
+            },
         })
-        expect(creation.status === 'fulfilled' && deletion.status === 'fulfilled').toBe(false)
-        expect(persistedBudget === null || persistedPlan !== null).toBe(true)
+
+        if (creation.status === 'fulfilled') {
+            if (deletion.status !== 'rejected') {
+                throw new Error('Budget creation and section deletion cannot both succeed.')
+            }
+            if (!(deletion.reason instanceof AppError)) {
+                throw new Error('Budget section deletion failed with a non-application error.')
+            }
+            expect(deletion.reason).toMatchObject({
+                code: 'CONFLICT',
+                statusCode: 409,
+                message: 'Budget section contains budgets and cannot be deleted',
+            })
+            expect(persistedBudgets).toHaveLength(1)
+            expect(persistedBudgets[0]).toMatchObject({
+                id: creation.value.id,
+                userProfile: { authUserId: userOne.id },
+                categoryId: category.id,
+                budgetSectionId: removablePlan.id,
+                month: '2026-12',
+            })
+            expect(persistedPlan).toMatchObject({
+                id: removablePlan.id,
+                userProfileId: persistedBudgets[0]?.userProfileId,
+                month: '2026-12',
+            })
+        } else {
+            if (deletion.status !== 'fulfilled') {
+                throw new Error('When section deletion fails, budget creation must succeed.')
+            }
+            if (!(creation.reason instanceof AppError)) {
+                throw new Error('Budget creation failed with a non-application error.')
+            }
+            expect([
+                { code: 'NOT_FOUND', statusCode: 404, message: 'Budget section not found' },
+                {
+                    code: 'CONFLICT',
+                    statusCode: 409,
+                    message: 'A referenced budget resource is no longer available.',
+                },
+            ]).toContainEqual({
+                code: creation.reason.code,
+                statusCode: creation.reason.statusCode,
+                message: creation.reason.message,
+            })
+            expect(persistedPlan).toBeNull()
+            expect(persistedBudgets).toHaveLength(0)
+        }
     })
 
     it('enforces budget-section ownership, month, and delete restrictions in PostgreSQL', async () => {
