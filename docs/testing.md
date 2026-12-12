@@ -62,6 +62,7 @@ Prioritize:
 - account balance calculations
 - budget expense aggregation
 - monthly summary totals and limits
+- transaction overview filter parity, all-match aggregation, daily reconciliation, and category breakdown
 - status codes and response shapes
 
 Tests should exercise the HTTP application boundary where practical rather than coupling only to private implementation details.
@@ -87,3 +88,11 @@ behavior on the default account. Its migration regression test executes the
 committed default-account backfill against legacy account rows in an isolated
 schema, checking that existing values and references remain untouched and that
 new IDs and names avoid collisions.
+
+The transaction overview HTTP tests cover strict query validation,
+authentication, ownership, search and account-filter semantics, integer-cent
+aggregation beyond the history page size, zero-filled leap-month days, and
+category metadata. PostgreSQL integration tests verify exact aggregate totals,
+filter parity with paginated Transaction History, renamed default-category
+metadata, transaction create/edit/delete visibility, cross-user isolation,
+deleted-account references, and independence from manual balance edits.

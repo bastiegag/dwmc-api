@@ -19,6 +19,16 @@ export const transactionDateSchema = z
         { message: 'Date must be a valid calendar date in YYYY-MM-DD format' },
     )
 
+const monthSchema = z
+    .string()
+    .regex(/^\d{4}-\d{2}$/)
+    .refine((value) => {
+        const month = Number(value.slice(5))
+        return month >= 1 && month <= 12
+    }, 'Month must be a valid calendar month')
+
+const searchSchema = z.string().trim().max(120)
+
 const merchantSchema = z.string().trim().max(120).nullable().optional()
 const noteSchema = z.string().trim().max(500).nullable().optional()
 
@@ -92,19 +102,22 @@ export const getTransactionsQuerySchema = z
         categoryId: z.string().min(1).optional(),
         fromAccountId: z.string().min(1).optional(),
         toAccountId: z.string().min(1).optional(),
-        month: z
-            .string()
-            .regex(/^\d{4}-\d{2}$/)
-            .refine((value) => {
-                const month = Number(value.slice(5))
-                return month >= 1 && month <= 12
-            }, 'Month must be a valid calendar month')
-            .optional(),
+        month: monthSchema.optional(),
         startDate: transactionDateSchema.optional(),
         endDate: transactionDateSchema.optional(),
-        search: z.string().trim().max(120).optional(),
+        search: searchSchema.optional(),
         page: z.coerce.number().int().positive().default(1),
         pageSize: z.coerce.number().int().positive().max(100).default(25),
+    })
+    .strict()
+
+export const getTransactionOverviewQuerySchema = z
+    .object({
+        month: monthSchema,
+        type: transactionTypeSchema.optional(),
+        accountId: z.string().min(1).optional(),
+        categoryId: z.string().min(1).optional(),
+        search: searchSchema.optional(),
     })
     .strict()
 
@@ -112,3 +125,4 @@ export type CreateTransactionInput = z.infer<typeof createTransactionSchema>
 export type UpdateTransactionInput = z.infer<typeof updateTransactionSchema>
 export type TransactionParamsInput = z.infer<typeof transactionParamsSchema>
 export type GetTransactionsQueryInput = z.infer<typeof getTransactionsQuerySchema>
+export type GetTransactionOverviewQueryInput = z.infer<typeof getTransactionOverviewQuerySchema>

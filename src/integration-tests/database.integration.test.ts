@@ -32,6 +32,8 @@ import { getOrCreateUserProfile } from '../modules/auth/auth.service.js'
 import {
     createTransaction,
     deleteTransaction,
+    getTransactionOverview,
+    listTransactions,
     updateTransaction,
 } from '../modules/transactions/transaction.service.js'
 import type { AuthUser } from '../types/app.js'
@@ -444,6 +446,19 @@ describe('PostgreSQL persistence and domain integration', () => {
             expenseTotal: 25,
             transactionCount: 2,
         })
+        const overview = await getTransactionOverview(userOne, { month: '2026-11' })
+        expect(overview.totals).toMatchObject({
+            incomeTotal: 25,
+            expenseTotal: 25,
+            transactionCount: 2,
+        })
+        expect(overview.expenseBreakdown).toEqual([
+            expect.objectContaining({
+                categoryId: expect.any(String),
+                total: 25,
+                transactionCount: 1,
+            }),
+        ])
 
         const nonzero = await createAccount(userOne, {
             name: 'Nonzero balance',
@@ -1226,6 +1241,217 @@ describe('PostgreSQL persistence and domain integration', () => {
         await deleteTransaction(userOne, income.id)
         expect((await getAccountById(userOne, defaultAccount.id)).currentBalance).toBe(82.25)
         expect(await prisma.account.count({ where: { systemKey: 'DEFAULT' } })).toBe(1)
+    })
+
+    it('aggregates filtered monthly activity independently of pagination using current category metadata', async () => {
+        const profile = await getOrCreateUserProfile(userOne)
+        const defaultSection = await prisma.section.findFirstOrThrow({
+            where: { userProfileId: profile.id, systemKey: 'OTHER' },
+        })
+        const defaultCategory = await prisma.category.findFirstOrThrow({
+            where: { userProfileId: profile.id, systemKey: 'UNCATEGORIZED' },
+        })
+        await updateSection(userOne, defaultSection.id, { name: 'Default expenses', color: 'info' })
+        await updateCategory(userOne, defaultCategory.id, {
+            name: 'Everyday spending',
+            icon: 'gift',
+            sectionId: defaultSection.id,
+        })
+
+        const account = await createAccount(userOne, {
+            name: 'Overview account',
+            color: 'primary',
+            icon: 'wallet',
+        })
+        const destination = await prisma.account.findFirstOrThrow({
+            where: { userProfileId: profile.id, systemKey: 'DEFAULT' },
+        })
+        await createTransaction(userOne, {
+            type: 'INCOME',
+            amount: 10.01,
+            date: '2026-12-01',
+            accountId: account.id,
+            merchant: 'Monthly income',
+            note: null,
+        })
+        await createTransaction(userOne, {
+            type: 'EXPENSE',
+            amount: 3.01,
+            date: '2026-12-01',
+            accountId: account.id,
+            categoryId: defaultCategory.id,
+            merchant: 'Groceries',
+            note: null,
+        })
+        await createTransaction(userOne, {
+            type: 'TRANSFER',
+            amount: 4,
+            date: '2026-12-31',
+            fromAccountId: account.id,
+            toAccountId: destination.id,
+            note: null,
+        })
+        await prisma.transaction.createMany({
+            data: Array.from({ length: 101 }, (_, index) => ({
+                userProfileId: profile.id,
+                accountId: account.id,
+                categoryId: defaultCategory.id,
+                type: 'EXPENSE' as const,
+                amount: 0.01,
+                date: new Date('2026-12-15T00:00:00.000Z'),
+                merchant: `Bulk receipt ${index}`,
+            })),
+        })
+
+        const overview = await getTransactionOverview(userOne, { month: '2026-12' })
+        expect(overview.totals).toEqual({
+            incomeTotal: 10.01,
+            expenseTotal: 4.02,
+            transferTotal: 4,
+            netTotal: 5.99,
+            transactionCount: 104,
+        })
+        expect(overview.counts).toEqual({ income: 1, expense: 102, transfer: 1 })
+        expect(overview.dailyCashFlow).toHaveLength(31)
+        expect(overview.dailyCashFlow[0]).toMatchObject({
+            date: '2026-12-01',
+            incomeTotal: 10.01,
+            expenseTotal: 3.01,
+            netTotal: 7,
+        })
+        expect(overview.dailyCashFlow[14]).toMatchObject({
+            date: '2026-12-15',
+            expenseTotal: 1.01,
+        })
+        expect(overview.dailyCashFlow[30]).toMatchObject({
+            date: '2026-12-31',
+            transferTotal: 4,
+            netTotal: 0,
+        })
+        const dailyTotals = overview.dailyCashFlow.reduce(
+            (totals, day) => ({
+                incomeTotal: Math.round((totals.incomeTotal + day.incomeTotal) * 100) / 100,
+                expenseTotal: Math.round((totals.expenseTotal + day.expenseTotal) * 100) / 100,
+                transferTotal: Math.round((totals.transferTotal + day.transferTotal) * 100) / 100,
+            }),
+            { incomeTotal: 0, expenseTotal: 0, transferTotal: 0 },
+        )
+        expect(dailyTotals).toEqual({
+            incomeTotal: overview.totals.incomeTotal,
+            expenseTotal: overview.totals.expenseTotal,
+            transferTotal: overview.totals.transferTotal,
+        })
+        expect(overview.expenseBreakdown).toEqual([
+            {
+                categoryId: defaultCategory.id,
+                name: 'Everyday spending',
+                icon: 'gift',
+                section: {
+                    id: defaultSection.id,
+                    name: 'Default expenses',
+                    color: 'info',
+                },
+                total: 4.02,
+                transactionCount: 102,
+                percentage: 100,
+            },
+        ])
+        expect(
+            overview.expenseBreakdown.reduce((total, category) => total + category.total, 0),
+        ).toBe(overview.totals.expenseTotal)
+
+        const history = await listTransactions(userOne, {
+            month: '2026-12',
+            page: 1,
+            pageSize: 100,
+        })
+        expect(history.items).toHaveLength(100)
+        expect(history.meta.total).toBe(overview.totals.transactionCount)
+
+        const filteredOverview = await getTransactionOverview(userOne, {
+            month: '2026-12',
+            type: 'EXPENSE',
+            accountId: account.id,
+            categoryId: defaultCategory.id,
+            search: 'Bulk receipt 5',
+        })
+        const filteredHistory = await listTransactions(userOne, {
+            month: '2026-12',
+            type: 'EXPENSE',
+            accountId: account.id,
+            categoryId: defaultCategory.id,
+            search: 'Bulk receipt 5',
+            page: 1,
+            pageSize: 100,
+        })
+        expect(filteredOverview.totals.transactionCount).toBe(filteredHistory.meta.total)
+        expect(filteredOverview.totals.transactionCount).toBeGreaterThan(1)
+
+        const accountIdTransferFilter = await getTransactionOverview(userOne, {
+            month: '2026-12',
+            type: 'TRANSFER',
+            accountId: account.id,
+        })
+        expect(accountIdTransferFilter.totals.transactionCount).toBe(0)
+
+        const totalsBeforeManualBalance = overview.totals
+        await updateAccount(userOne, account.id, { currentBalance: 999.99 })
+        expect((await getTransactionOverview(userOne, { month: '2026-12' })).totals).toEqual(
+            totalsBeforeManualBalance,
+        )
+    })
+
+    it('reflects transaction creation, edits, and deletion without crossing user boundaries', async () => {
+        const account = await createAccount(userOne, {
+            name: 'Lifecycle account',
+            color: 'primary',
+            icon: 'wallet',
+        })
+        const transaction = await createTransaction(userOne, {
+            type: 'EXPENSE',
+            amount: 12.34,
+            date: '2026-12-01',
+            accountId: account.id,
+            categoryId: null,
+            note: 'before edit',
+        })
+        expect(
+            (await getTransactionOverview(userOne, { month: '2026-12' })).totals.expenseTotal,
+        ).toBe(12.34)
+
+        await updateTransaction(userOne, transaction.id, {
+            amount: 9.99,
+            date: '2026-12-31',
+        })
+        const afterEdit = await getTransactionOverview(userOne, { month: '2026-12' })
+        expect(afterEdit.totals).toMatchObject({ expenseTotal: 9.99, transactionCount: 1 })
+        expect(afterEdit.dailyCashFlow[30]?.expenseTotal).toBe(9.99)
+
+        const foreignAccount = await createAccount(userTwo, {
+            name: 'Foreign lifecycle account',
+            color: 'secondary',
+            icon: 'wallet',
+        })
+        await createTransaction(userTwo, {
+            type: 'EXPENSE',
+            amount: 100,
+            date: '2026-12-31',
+            accountId: foreignAccount.id,
+            categoryId: null,
+            note: null,
+        })
+        expect((await getTransactionOverview(userOne, { month: '2026-12' })).totals).toEqual(
+            afterEdit.totals,
+        )
+
+        await deleteTransaction(userOne, transaction.id)
+        expect((await getTransactionOverview(userOne, { month: '2026-12' })).totals).toMatchObject({
+            expenseTotal: 0,
+            transactionCount: 0,
+        })
+        expect(
+            (await getTransactionOverview(userTwo, { month: '2026-12' })).totals.expenseTotal,
+        ).toBe(100)
     })
 
     it('rolls back a transaction when its account balance exceeds Decimal(12,2)', async () => {

@@ -151,31 +151,69 @@ const configurePrismaMocks = () => {
                 null,
         )
     })
-    ;(prisma.transaction.findMany as any).mockImplementation(async ({ where, skip, take }: any) => {
-        let result = transactions.filter((t) => t.userProfileId === where.userProfileId)
-        if (where.type) result = result.filter((t) => t.type === where.type)
-        if (where.accountId) result = result.filter((t) => t.accountId === where.accountId)
-        if (where.categoryId) result = result.filter((t) => t.categoryId === where.categoryId)
-        if (where.date?.gte)
-            result = result.filter((t) => new Date(t.date) >= new Date(where.date.gte))
-        if (where.date?.lte)
-            result = result.filter((t) => new Date(t.date) <= new Date(where.date.lte))
-        // naive ordering by date desc
-        result = result.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime())
-        if (skip) result = result.slice(skip)
-        if (take) result = result.slice(0, take)
-        return clone(result)
-    })
+    const filterTransactions = (where: any) =>
+        transactions.filter((transaction) => {
+            if (transaction.userProfileId !== where.userProfileId) return false
+            if (where.type && transaction.type !== where.type) return false
+            if (where.accountId && transaction.accountId !== where.accountId) return false
+            if (where.categoryId && transaction.categoryId !== where.categoryId) return false
+            if (where.fromAccountId && transaction.fromAccountId !== where.fromAccountId)
+                return false
+            if (where.toAccountId && transaction.toAccountId !== where.toAccountId) return false
+            if (where.date?.gte && new Date(transaction.date) < new Date(where.date.gte))
+                return false
+            if (where.date?.lte && new Date(transaction.date) > new Date(where.date.lte))
+                return false
+            if (
+                where.OR &&
+                !where.OR.some(
+                    (condition: any) =>
+                        (condition.merchant?.contains &&
+                            transaction.merchant?.includes(condition.merchant.contains)) ||
+                        (condition.note?.contains &&
+                            transaction.note?.includes(condition.note.contains)),
+                )
+            ) {
+                return false
+            }
+            return true
+        })
+
+    ;(prisma.transaction.findMany as any).mockImplementation(
+        async ({ where, skip, take, select }: any) => {
+            let result = filterTransactions(where)
+            if (select) {
+                return result.map((transaction) => {
+                    const category = categories.find(
+                        (item) =>
+                            item.id === transaction.categoryId &&
+                            item.userProfileId === transaction.userProfileId,
+                    )
+                    return {
+                        type: transaction.type,
+                        amount: transaction.amount,
+                        date: new Date(transaction.date),
+                        categoryId: transaction.categoryId ?? null,
+                        category: category
+                            ? {
+                                  id: category.id,
+                                  name: category.name,
+                                  icon: category.icon,
+                                  section: category.section ?? null,
+                              }
+                            : null,
+                    }
+                })
+            }
+            // naive ordering by date desc
+            result = result.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime())
+            if (skip) result = result.slice(skip)
+            if (take) result = result.slice(0, take)
+            return clone(result)
+        },
+    )
     ;(prisma.transaction.count as any).mockImplementation(async ({ where }: any) => {
-        return transactions.filter(
-            (t) =>
-                t.userProfileId === where.userProfileId &&
-                (where.type ? t.type === where.type : true) &&
-                (where.accountId ? t.accountId === where.accountId : true) &&
-                (where.categoryId ? t.categoryId === where.categoryId : true) &&
-                (where.date?.gte ? new Date(t.date) >= new Date(where.date.gte) : true) &&
-                (where.date?.lte ? new Date(t.date) <= new Date(where.date.lte) : true),
-        ).length
+        return filterTransactions(where).length
     })
     ;(prisma.transaction.findFirst as any).mockImplementation(async ({ where }: any) => {
         return clone(
@@ -1093,5 +1131,387 @@ describe('Transactions API', () => {
             headers: authHeader(TOKEN_USER_1),
         })
         expect(((await repeatedBalance.json()) as any).data.currentBalance).toBe(100)
+    })
+
+    it('authenticates and strictly validates the transaction overview query', async () => {
+        const unauthorized = await app.request('/api/v1/transactions/overview')
+        expect(unauthorized.status).toBe(401)
+
+        for (const query of [
+            '',
+            '?month=2026-13',
+            '?month=2026-12&type=ADJUSTMENT',
+            '?month=2026-12&page=2',
+            '?month=2026-12&pageSize=10',
+            '?month=2026-12&unknown=value',
+            `?month=2026-12&search=${'x'.repeat(121)}`,
+        ]) {
+            const response = await app.request(`/api/v1/transactions/overview${query}`, {
+                headers: authHeader(TOKEN_USER_1),
+            })
+            expect(response.status).toBe(422)
+        }
+    })
+
+    it('aggregates all matching transactions with integer-cent precision and category metadata', async () => {
+        categories.push({
+            id: 'overview-groceries',
+            userProfileId: 'profile-auth-user-1',
+            sectionId: 'overview-living',
+            name: 'Groceries',
+            icon: 'basket',
+            section: { id: 'overview-living', name: 'Living', color: 'success' },
+        })
+        transactions.push(
+            {
+                id: 'overview-before-month',
+                userProfileId: 'profile-auth-user-1',
+                type: 'INCOME',
+                amount: 1000,
+                date: new Date('2026-11-30T23:59:59.999Z'),
+                categoryId: null,
+                createdAt: new Date(),
+                updatedAt: new Date(),
+            },
+            {
+                id: 'overview-after-month',
+                userProfileId: 'profile-auth-user-1',
+                type: 'EXPENSE',
+                amount: 100,
+                date: new Date('2027-01-01T00:00:00.000Z'),
+                categoryId: null,
+                createdAt: new Date(),
+                updatedAt: new Date(),
+            },
+            {
+                id: 'overview-expense',
+                userProfileId: 'profile-auth-user-1',
+                type: 'EXPENSE',
+                amount: 3.01,
+                date: new Date('2026-12-01T00:00:00.000Z'),
+                categoryId: 'overview-groceries',
+                createdAt: new Date(),
+                updatedAt: new Date(),
+            },
+            {
+                id: 'overview-transfer',
+                userProfileId: 'profile-auth-user-1',
+                type: 'TRANSFER',
+                amount: 20,
+                date: new Date('2026-12-31T00:00:00.000Z'),
+                accountId: null,
+                fromAccountId: 'source',
+                toAccountId: 'destination',
+                categoryId: null,
+                createdAt: new Date(),
+                updatedAt: new Date(),
+            },
+        )
+        for (let index = 0; index < 101; index += 1) {
+            transactions.push({
+                id: `overview-income-${index}`,
+                userProfileId: 'profile-auth-user-1',
+                type: 'INCOME',
+                amount: 0.01,
+                date: new Date('2026-12-31T00:00:00.000Z'),
+                accountId: 'overview-account',
+                categoryId: null,
+                createdAt: new Date(),
+                updatedAt: new Date(),
+            })
+        }
+
+        const response = await app.request('/api/v1/transactions/overview?month=2026-12', {
+            headers: authHeader(TOKEN_USER_1),
+        })
+        expect(response.status).toBe(200)
+        const body = (await response.json()) as SuccessBody<any>
+        expect(body.data.totals).toEqual({
+            incomeTotal: 1.01,
+            expenseTotal: 3.01,
+            transferTotal: 20,
+            netTotal: -2,
+            transactionCount: 103,
+        })
+        expect(body.data.counts).toEqual({ income: 101, expense: 1, transfer: 1 })
+        expect(body.data.dailyCashFlow).toHaveLength(31)
+        expect(body.data.dailyCashFlow[0]).toMatchObject({
+            date: '2026-12-01',
+            expenseTotal: 3.01,
+            netTotal: -3.01,
+        })
+        expect(body.data.dailyCashFlow[30]).toMatchObject({
+            date: '2026-12-31',
+            incomeTotal: 1.01,
+            transferTotal: 20,
+            netTotal: 1.01,
+        })
+        expect(body.data.expenseBreakdown).toEqual([
+            {
+                categoryId: 'overview-groceries',
+                name: 'Groceries',
+                icon: 'basket',
+                section: { id: 'overview-living', name: 'Living', color: 'success' },
+                total: 3.01,
+                transactionCount: 1,
+                percentage: 100,
+            },
+        ])
+        const dailyTotals = body.data.dailyCashFlow.reduce(
+            (totals: any, day: any) => ({
+                incomeTotal: Math.round((totals.incomeTotal + day.incomeTotal) * 100) / 100,
+                expenseTotal: Math.round((totals.expenseTotal + day.expenseTotal) * 100) / 100,
+                transferTotal: Math.round((totals.transferTotal + day.transferTotal) * 100) / 100,
+            }),
+            { incomeTotal: 0, expenseTotal: 0, transferTotal: 0 },
+        )
+        expect(dailyTotals).toEqual({
+            incomeTotal: body.data.totals.incomeTotal,
+            expenseTotal: body.data.totals.expenseTotal,
+            transferTotal: body.data.totals.transferTotal,
+        })
+
+        const history = await app.request(
+            '/api/v1/transactions?month=2026-12&page=1&pageSize=100',
+            { headers: authHeader(TOKEN_USER_1) },
+        )
+        expect(((await history.json()) as MetaBody<any[]>).meta.total).toBe(
+            body.data.totals.transactionCount,
+        )
+    })
+
+    it('shares search and account filter semantics with transaction history', async () => {
+        accounts.push(
+            {
+                id: 'overview-filter-account',
+                userProfileId: 'profile-auth-user-1',
+                name: 'Filter account',
+                currentBalance: 0,
+            },
+            {
+                id: 'overview-filter-account-2',
+                userProfileId: 'profile-auth-user-1',
+                name: 'Other filter account',
+                currentBalance: 0,
+            },
+        )
+        categories.push({
+            id: 'overview-filter-category',
+            userProfileId: 'profile-auth-user-1',
+            sectionId: 'overview-filter-section',
+            name: 'Dining',
+            icon: 'food',
+            section: { id: 'overview-filter-section', name: 'Living', color: 'primary' },
+        })
+        transactions.push(
+            {
+                id: 'overview-coffee',
+                userProfileId: 'profile-auth-user-1',
+                type: 'INCOME',
+                amount: 10,
+                date: new Date('2026-12-02T00:00:00.000Z'),
+                accountId: 'overview-filter-account',
+                merchant: 'Coffee refund',
+                note: null,
+                categoryId: null,
+                createdAt: new Date(),
+                updatedAt: new Date(),
+            },
+            {
+                id: 'overview-lunch',
+                userProfileId: 'profile-auth-user-1',
+                type: 'EXPENSE',
+                amount: 15,
+                date: new Date('2026-12-03T00:00:00.000Z'),
+                accountId: 'overview-filter-account',
+                merchant: 'Cafe',
+                note: 'team lunch',
+                categoryId: 'overview-filter-category',
+                createdAt: new Date(),
+                updatedAt: new Date(),
+            },
+            {
+                id: 'overview-transfer-filter',
+                userProfileId: 'profile-auth-user-1',
+                type: 'TRANSFER',
+                amount: 20,
+                date: new Date('2026-12-04T00:00:00.000Z'),
+                accountId: null,
+                fromAccountId: 'overview-filter-account',
+                toAccountId: 'overview-filter-account-2',
+                merchant: null,
+                note: 'savings transfer',
+                categoryId: null,
+                createdAt: new Date(),
+                updatedAt: new Date(),
+            },
+        )
+
+        const searchResponse = await app.request(
+            '/api/v1/transactions/overview?month=2026-12&search=lunch&categoryId=overview-filter-category',
+            { headers: authHeader(TOKEN_USER_1) },
+        )
+        expect(searchResponse.status).toBe(200)
+        const searchData = ((await searchResponse.json()) as SuccessBody<any>).data
+        expect(searchData.totals.transactionCount).toBe(1)
+        expect(searchData.totals.expenseTotal).toBe(15)
+
+        const accountResponse = await app.request(
+            '/api/v1/transactions/overview?month=2026-12&accountId=overview-filter-account',
+            { headers: authHeader(TOKEN_USER_1) },
+        )
+        expect(((await accountResponse.json()) as SuccessBody<any>).data.totals).toMatchObject({
+            transactionCount: 2,
+            transferTotal: 0,
+        })
+        const transferAccountResponse = await app.request(
+            '/api/v1/transactions/overview?month=2026-12&type=TRANSFER&accountId=overview-filter-account',
+            { headers: authHeader(TOKEN_USER_1) },
+        )
+        expect(
+            ((await transferAccountResponse.json()) as SuccessBody<any>).data.totals
+                .transactionCount,
+        ).toBe(0)
+
+        const history = await app.request(
+            '/api/v1/transactions?month=2026-12&search=lunch&categoryId=overview-filter-category',
+            { headers: authHeader(TOKEN_USER_1) },
+        )
+        expect(((await history.json()) as MetaBody<any[]>).meta.total).toBe(
+            searchData.totals.transactionCount,
+        )
+    })
+
+    it('returns a zero-filled leap-month series when there are no matching transactions', async () => {
+        transactions.push(
+            {
+                id: 'leap-month-before',
+                userProfileId: 'profile-auth-user-1',
+                type: 'INCOME',
+                amount: 10,
+                date: new Date('2024-01-31T23:59:59.999Z'),
+                categoryId: null,
+            },
+            {
+                id: 'leap-month-after',
+                userProfileId: 'profile-auth-user-1',
+                type: 'EXPENSE',
+                amount: 10,
+                date: new Date('2024-03-01T00:00:00.000Z'),
+                categoryId: null,
+            },
+        )
+        const response = await app.request('/api/v1/transactions/overview?month=2024-02', {
+            headers: authHeader(TOKEN_USER_1),
+        })
+        expect(response.status).toBe(200)
+        const data = ((await response.json()) as SuccessBody<any>).data
+        expect(data.totals).toEqual({
+            incomeTotal: 0,
+            expenseTotal: 0,
+            transferTotal: 0,
+            netTotal: 0,
+            transactionCount: 0,
+        })
+        expect(data.counts).toEqual({ income: 0, expense: 0, transfer: 0 })
+        expect(data.dailyCashFlow).toHaveLength(29)
+        expect(data.dailyCashFlow[0]).toMatchObject({
+            date: '2024-02-01',
+            incomeTotal: 0,
+            expenseTotal: 0,
+            transferTotal: 0,
+            netTotal: 0,
+        })
+        expect(data.expenseBreakdown).toEqual([])
+    })
+
+    it('keeps expense fallback groups and orders equal totals by category ID', async () => {
+        transactions.push(
+            {
+                id: 'fallback-category-b',
+                userProfileId: 'profile-auth-user-1',
+                type: 'EXPENSE',
+                amount: 2,
+                date: new Date('2026-12-01T00:00:00.000Z'),
+                categoryId: 'legacy-b',
+            },
+            {
+                id: 'fallback-category-a',
+                userProfileId: 'profile-auth-user-1',
+                type: 'EXPENSE',
+                amount: 2,
+                date: new Date('2026-12-02T00:00:00.000Z'),
+                categoryId: 'legacy-a',
+            },
+            {
+                id: 'fallback-category-null',
+                userProfileId: 'profile-auth-user-1',
+                type: 'EXPENSE',
+                amount: 1,
+                date: new Date('2026-12-03T00:00:00.000Z'),
+                categoryId: null,
+            },
+        )
+
+        const response = await app.request('/api/v1/transactions/overview?month=2026-12', {
+            headers: authHeader(TOKEN_USER_1),
+        })
+        const data = ((await response.json()) as SuccessBody<any>).data
+        expect(data.totals.expenseTotal).toBe(5)
+        expect(data.expenseBreakdown).toEqual([
+            {
+                categoryId: 'legacy-a',
+                name: null,
+                icon: null,
+                section: null,
+                total: 2,
+                transactionCount: 1,
+                percentage: 40,
+            },
+            {
+                categoryId: 'legacy-b',
+                name: null,
+                icon: null,
+                section: null,
+                total: 2,
+                transactionCount: 1,
+                percentage: 40,
+            },
+            {
+                categoryId: null,
+                name: null,
+                icon: null,
+                section: null,
+                total: 1,
+                transactionCount: 1,
+                percentage: 20,
+            },
+        ])
+    })
+
+    it('rejects overview filters for accounts or categories owned by another user', async () => {
+        accounts.push({
+            id: 'overview-foreign-account',
+            userProfileId: 'profile-auth-user-2',
+            name: 'Foreign account',
+        })
+        categories.push({
+            id: 'overview-foreign-category',
+            userProfileId: 'profile-auth-user-2',
+            sectionId: 'foreign-section',
+            name: 'Foreign category',
+            icon: 'x',
+        })
+
+        for (const filter of [
+            'accountId=overview-foreign-account',
+            'categoryId=overview-foreign-category',
+        ]) {
+            const response = await app.request(
+                `/api/v1/transactions/overview?month=2026-12&${filter}`,
+                { headers: authHeader(TOKEN_USER_1) },
+            )
+            expect(response.status).toBe(404)
+        }
     })
 })

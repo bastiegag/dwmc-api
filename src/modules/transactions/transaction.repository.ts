@@ -16,6 +16,8 @@ type FindManyOptions = {
     take?: number
 }
 
+type TransactionFilterOptions = Omit<FindManyOptions, 'skip' | 'take'>
+
 export const transactionInclude = {
     account: { select: { id: true, name: true, color: true, icon: true, systemKey: true } },
     fromAccount: { select: { id: true, name: true, color: true, icon: true, systemKey: true } },
@@ -65,6 +67,30 @@ export const findManyByUserProfileId = async (userProfileId: string, options: Fi
     })
 
     return items
+}
+
+export const findOverviewTransactionsByUserProfileId = async (
+    userProfileId: string,
+    options: TransactionFilterOptions,
+    db: TransactionQueryClient = prisma,
+) => {
+    return db.transaction.findMany({
+        where: buildWhere(userProfileId, options),
+        select: {
+            type: true,
+            amount: true,
+            date: true,
+            categoryId: true,
+            category: {
+                select: {
+                    id: true,
+                    name: true,
+                    icon: true,
+                    section: { select: { id: true, name: true, color: true } },
+                },
+            },
+        },
+    })
 }
 
 export const countManyByUserProfileId = async (userProfileId: string, options: FindManyOptions) => {

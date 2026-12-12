@@ -38,25 +38,26 @@ includes the same request ID in structured request logs.
 
 ## Endpoint Inventory
 
-| Method           | Path                          | Access        | Result                                             |
-| ---------------- | ----------------------------- | ------------- | -------------------------------------------------- |
-| GET              | `/health`                     | Public        | `{ data: { status: "ok" } }`.                      |
-| GET              | `/ready`                      | Public        | Database readiness or `503`.                       |
-| GET              | `/api/v1/auth/me`             | Authenticated | Supabase user and synchronized `UserProfile`.      |
-| GET/POST         | `/api/v1/sections`            | Authenticated | Cursor-paginated list or create.                   |
-| GET/PATCH/DELETE | `/api/v1/sections/:id`        | Authenticated | Read, update, or permanently delete a section.     |
-| GET/POST         | `/api/v1/categories`          | Authenticated | Cursor-paginated list or create.                   |
-| GET/PATCH/DELETE | `/api/v1/categories/:id`      | Authenticated | Read, update, or permanently delete a category.    |
-| GET/POST         | `/api/v1/accounts`            | Authenticated | Account list or create.                            |
-| GET/PATCH/DELETE | `/api/v1/accounts/:id`        | Authenticated | Read, update, or permanently delete an account.    |
-| GET/POST         | `/api/v1/transactions`        | Authenticated | Offset-paginated list or create.                   |
-| GET/PATCH/DELETE | `/api/v1/transactions/:id`    | Authenticated | Read, update, or permanently delete a transaction. |
-| GET              | `/api/v1/summary/monthly`     | Authenticated | Monthly summary and recent transactions.           |
-| GET/POST         | `/api/v1/budget-sections`     | Authenticated | Month-scoped budget section list or create.        |
-| PATCH/DELETE     | `/api/v1/budget-sections/:id` | Authenticated | Rename or delete an empty budget section.          |
-| GET/POST         | `/api/v1/budgets`             | Authenticated | Monthly budget list or create.                     |
-| GET/PATCH/DELETE | `/api/v1/budgets/:id`         | Authenticated | Read, update, or permanently delete a budget.      |
-| GET/PATCH        | `/api/v1/profile`             | Authenticated | Current user's profile; GET initializes it.        |
+| Method           | Path                            | Access        | Result                                             |
+| ---------------- | ------------------------------- | ------------- | -------------------------------------------------- |
+| GET              | `/health`                       | Public        | `{ data: { status: "ok" } }`.                      |
+| GET              | `/ready`                        | Public        | Database readiness or `503`.                       |
+| GET              | `/api/v1/auth/me`               | Authenticated | Supabase user and synchronized `UserProfile`.      |
+| GET/POST         | `/api/v1/sections`              | Authenticated | Cursor-paginated list or create.                   |
+| GET/PATCH/DELETE | `/api/v1/sections/:id`          | Authenticated | Read, update, or permanently delete a section.     |
+| GET/POST         | `/api/v1/categories`            | Authenticated | Cursor-paginated list or create.                   |
+| GET/PATCH/DELETE | `/api/v1/categories/:id`        | Authenticated | Read, update, or permanently delete a category.    |
+| GET/POST         | `/api/v1/accounts`              | Authenticated | Account list or create.                            |
+| GET/PATCH/DELETE | `/api/v1/accounts/:id`          | Authenticated | Read, update, or permanently delete an account.    |
+| GET/POST         | `/api/v1/transactions`          | Authenticated | Offset-paginated list or create.                   |
+| GET              | `/api/v1/transactions/overview` | Authenticated | Filtered monthly transaction aggregates.           |
+| GET/PATCH/DELETE | `/api/v1/transactions/:id`      | Authenticated | Read, update, or permanently delete a transaction. |
+| GET              | `/api/v1/summary/monthly`       | Authenticated | Monthly summary and recent transactions.           |
+| GET/POST         | `/api/v1/budget-sections`       | Authenticated | Month-scoped budget section list or create.        |
+| PATCH/DELETE     | `/api/v1/budget-sections/:id`   | Authenticated | Rename or delete an empty budget section.          |
+| GET/POST         | `/api/v1/budgets`               | Authenticated | Monthly budget list or create.                     |
+| GET/PATCH/DELETE | `/api/v1/budgets/:id`           | Authenticated | Read, update, or permanently delete a budget.      |
+| GET/PATCH        | `/api/v1/profile`               | Authenticated | Current user's profile; GET initializes it.        |
 
 Request schemas are defined beside each route in `src/modules/*/*.schema.ts`.
 Business rules and resource filters are summarized in this document; the route,
@@ -71,6 +72,90 @@ Budget sections require `month=YYYY-MM` and use the same `cursor` and `limit`
 pagination contract.
 
 Transactions use `page` and `pageSize`, plus optional type, account/category relation IDs, date/month, and search filters. A `month=YYYY-MM` filter is converted to the UTC month range. `startDate` and `endDate` are also supported by the transaction schema.
+
+### Monthly transaction overview
+
+`GET /api/v1/transactions/overview?month=YYYY-MM` returns an authenticated
+monthly aggregate in the ordinary `{ "data": ... }` envelope. Its strict query
+accepts only:
+
+| Parameter    | Required | Meaning                                                                                                                                     |
+| ------------ | -------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| `month`      | Yes      | Calendar month in `YYYY-MM`.                                                                                                                |
+| `type`       | No       | `INCOME`, `EXPENSE`, or `TRANSFER`.                                                                                                         |
+| `accountId`  | No       | Match `Transaction.accountId`, as in Transaction History. It does not match transfer source or destination accounts.                        |
+| `categoryId` | No       | Match the transaction category.                                                                                                             |
+| `search`     | No       | Trimmed search string (maximum 120 characters), matched against merchant or note using the same `contains` behavior as Transaction History. |
+
+Pagination and all other query parameters are rejected. The same combined
+filters and UTC month boundaries are used as Transaction History; ownership
+of supplied account and category IDs is validated. The aggregate covers all
+matching transactions, regardless of Transaction History pagination.
+
+The response contains `month`, `totals`, `counts`, `dailyCashFlow`, and
+`expenseBreakdown`. Totals and daily amounts are JSON numbers in currency
+units. `netTotal` is income minus expenses; transfers are counted once in
+`transferTotal` but never affect net cash flow. Counts include every matching
+transaction by type. `dailyCashFlow` is chronologically ordered and includes
+one zero-filled row for every UTC calendar day, including leap days.
+
+Expense breakdown rows are grouped by category ID and include current category
+name/icon and current section `id`, `name`, and `color`. Amounts and counts
+reflect only matching expenses; percentages use the filtered expense total.
+When legacy or deleted category metadata is unavailable, the expense remains
+in a fallback row with nullable category/section metadata rather than being
+omitted. With no matching expenses, the breakdown is empty. With no matching
+transactions, all totals and counts are zero and the full daily series is
+returned.
+
+Abbreviated example (the actual daily array contains every day of the month):
+
+```json
+{
+    "data": {
+        "month": "2026-12",
+        "totals": {
+            "incomeTotal": 4250,
+            "expenseTotal": 3180,
+            "transferTotal": 500,
+            "netTotal": 1070,
+            "transactionCount": 42
+        },
+        "counts": { "income": 2, "expense": 36, "transfer": 4 },
+        "dailyCashFlow": [
+            {
+                "date": "2026-12-01",
+                "incomeTotal": 2125,
+                "expenseTotal": 120,
+                "transferTotal": 0,
+                "netTotal": 2005
+            }
+        ],
+        "expenseBreakdown": [
+            {
+                "categoryId": "category-id",
+                "name": "Groceries",
+                "icon": "shopping-cart",
+                "section": {
+                    "id": "section-id",
+                    "name": "Living",
+                    "color": "success"
+                },
+                "total": 680,
+                "transactionCount": 12,
+                "percentage": 21.3836478
+            }
+        ]
+    }
+}
+```
+
+Missing/invalid months, unsupported filters, invalid filter values, or
+pagination parameters return the standard `422` validation error. Missing
+authentication returns `401`; an account or category filter not owned by the
+authenticated user returns `404`. The endpoint reports persisted transaction
+activity only: manual account balance changes, account goals, and the Dashboard
+monthly summary do not affect it.
 
 Budgets accept `month` and `categoryId`. Summary accepts `month` and `recentLimit`; recent results are capped at `20` and default to `5`.
 

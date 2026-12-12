@@ -1,14 +1,16 @@
 import type { AuthUser } from '../../types/app.js'
-import type { Prisma, PrismaClient } from '../../generated/prisma/client.js'
+import { Prisma, type PrismaClient } from '../../generated/prisma/client.js'
+import { prisma } from '../../db/prisma.js'
 import { AppError } from '../../shared/errors/AppError.js'
 import { getOrCreateUserProfile } from '../auth/auth.service.js'
-import { serializeDecimal } from '../../shared/money/decimal.js'
+import { fromCents, serializeDecimal, toCents } from '../../shared/money/decimal.js'
 import { getUtcMonthRange } from '../../shared/date/month.js'
 import {
     findManyByUserProfileId,
     countManyByUserProfileId,
     findByIdForUser,
     createForUser,
+    findOverviewTransactionsByUserProfileId,
     updateForUser,
     deleteForUser,
     lockTransactionForUpdate,
@@ -25,11 +27,11 @@ import {
     findByIdForUser as findCategoryByIdForUser,
     findUncategorizedForUser,
 } from '../categories/category.repository.js'
-import { toCents } from '../../shared/money/decimal.js'
 import type { TransactionWithRelations } from './transaction.repository.js'
 import type {
     CreateTransactionInput,
     GetTransactionsQueryInput,
+    GetTransactionOverviewQueryInput,
     UpdateTransactionInput,
 } from './transaction.schema.js'
 
@@ -113,6 +115,51 @@ const ensureCategoryOwned = async (
     const cat = await findCategoryByIdForUser(categoryId, userProfileId, db)
     if (!cat) throw new AppError('NOT_FOUND', 'Category not found', 404)
     return cat
+}
+
+type TransactionFilterInput = Pick<
+    GetTransactionsQueryInput,
+    | 'type'
+    | 'accountId'
+    | 'categoryId'
+    | 'fromAccountId'
+    | 'toAccountId'
+    | 'month'
+    | 'startDate'
+    | 'endDate'
+    | 'search'
+>
+
+const validateTransactionFilterOwnership = async (
+    userProfileId: string,
+    query: TransactionFilterInput,
+    db?: PrismaClient | Prisma.TransactionClient,
+) => {
+    if (query.accountId) await ensureAccountOwned(query.accountId, userProfileId, db)
+    if (query.fromAccountId) await ensureAccountOwned(query.fromAccountId, userProfileId, db)
+    if (query.toAccountId) await ensureAccountOwned(query.toAccountId, userProfileId, db)
+    if (query.categoryId) await ensureCategoryOwned(query.categoryId, userProfileId, db)
+}
+
+const buildTransactionFilterOptions = (query: TransactionFilterInput) => {
+    let startDate = query.startDate
+    let endDate = query.endDate
+    if (query.month) {
+        const { start, next } = getUtcMonthRange(query.month)
+        startDate = start.toISOString()
+        endDate = new Date(next.getTime() - 1).toISOString()
+    }
+
+    return {
+        type: query.type,
+        accountId: query.accountId,
+        categoryId: query.categoryId,
+        fromAccountId: query.fromAccountId,
+        toAccountId: query.toAccountId,
+        startDate,
+        endDate,
+        search: query.search,
+    }
 }
 
 const ensurePositiveAmount = (amount: number) => {
@@ -235,48 +282,19 @@ const applyTransactionBalanceChange = async (
 export const listTransactions = async (authUser: AuthUser, query: GetTransactionsQueryInput) => {
     const profile = await getOrCreateUserProfile(authUser)
 
-    // Validate ownership of filter IDs
-    if (query.accountId) await ensureAccountOwned(query.accountId, profile.id)
-    if (query.fromAccountId) await ensureAccountOwned(query.fromAccountId, profile.id)
-    if (query.toAccountId) await ensureAccountOwned(query.toAccountId, profile.id)
-    if (query.categoryId) await ensureCategoryOwned(query.categoryId, profile.id)
-
-    // Handle month -> start/end
-    let startDate: string | undefined = query.startDate
-    let endDate: string | undefined = query.endDate
-    if (query.month) {
-        const { start, next } = getUtcMonthRange(query.month)
-        startDate = start.toISOString()
-        // use ISO string for endDate (exclusive upper bound handled by query)
-        endDate = new Date(next.getTime() - 1).toISOString()
-    }
+    await validateTransactionFilterOwnership(profile.id, query)
+    const filterOptions = buildTransactionFilterOptions(query)
 
     const skip = (query.page - 1) * query.pageSize
     const take = query.pageSize
 
     const items = await findManyByUserProfileId(profile.id, {
-        type: query.type,
-        accountId: query.accountId,
-        categoryId: query.categoryId,
-        fromAccountId: query.fromAccountId,
-        toAccountId: query.toAccountId,
-        startDate: startDate,
-        endDate: endDate,
-        search: query.search,
+        ...filterOptions,
         skip,
         take,
     })
 
-    const total = await countManyByUserProfileId(profile.id, {
-        type: query.type,
-        accountId: query.accountId,
-        categoryId: query.categoryId,
-        fromAccountId: query.fromAccountId,
-        toAccountId: query.toAccountId,
-        startDate: startDate,
-        endDate: endDate,
-        search: query.search,
-    })
+    const total = await countManyByUserProfileId(profile.id, filterOptions)
 
     const totalPages = Math.ceil(total / query.pageSize)
 
@@ -289,6 +307,156 @@ export const listTransactions = async (authUser: AuthUser, query: GetTransaction
             totalPages,
         },
     }
+}
+
+type OverviewTransaction = Awaited<
+    ReturnType<typeof findOverviewTransactionsByUserProfileId>
+>[number]
+
+type OverviewDailyTotals = {
+    date: string
+    incomeCents: bigint
+    expenseCents: bigint
+    transferCents: bigint
+}
+
+type ExpenseCategoryTotals = {
+    categoryId: string | null
+    name: string | null
+    icon: string | null
+    section: { id: string; name: string; color: string } | null
+    totalCents: bigint
+    transactionCount: number
+}
+
+const aggregateTransactionOverview = (
+    month: string,
+    start: Date,
+    next: Date,
+    transactions: OverviewTransaction[],
+) => {
+    const millisecondsPerDay = 24 * 60 * 60 * 1000
+    const daysInMonth = Math.round((next.getTime() - start.getTime()) / millisecondsPerDay)
+    const dailyTotals = new Map<string, OverviewDailyTotals>()
+
+    for (let day = 0; day < daysInMonth; day += 1) {
+        const date = new Date(start.getTime() + day * millisecondsPerDay).toISOString().slice(0, 10)
+        dailyTotals.set(date, {
+            date,
+            incomeCents: 0n,
+            expenseCents: 0n,
+            transferCents: 0n,
+        })
+    }
+
+    let incomeTotalCents = 0n
+    let expenseTotalCents = 0n
+    let transferTotalCents = 0n
+    const counts = { income: 0, expense: 0, transfer: 0 }
+    const expenseCategories = new Map<string | null, ExpenseCategoryTotals>()
+
+    for (const transaction of transactions) {
+        const amountCents = toCents(transaction.amount)
+        const date = transaction.date.toISOString().slice(0, 10)
+        const daily = dailyTotals.get(date)
+        if (!daily) throw new Error('Filtered transaction date is outside the requested month')
+
+        if (transaction.type === 'INCOME') {
+            incomeTotalCents += amountCents
+            counts.income += 1
+            daily.incomeCents += amountCents
+        } else if (transaction.type === 'EXPENSE') {
+            expenseTotalCents += amountCents
+            counts.expense += 1
+            daily.expenseCents += amountCents
+
+            const categoryId = transaction.categoryId
+            const category =
+                categoryId !== null && transaction.category?.id === categoryId
+                    ? transaction.category
+                    : null
+            const existing = expenseCategories.get(categoryId)
+            const entry: ExpenseCategoryTotals = existing ?? {
+                categoryId,
+                name: category?.name ?? null,
+                icon: category?.icon ?? null,
+                section: category?.section ?? null,
+                totalCents: 0n,
+                transactionCount: 0,
+            }
+            entry.totalCents += amountCents
+            entry.transactionCount += 1
+            expenseCategories.set(categoryId, entry)
+        } else {
+            transferTotalCents += amountCents
+            counts.transfer += 1
+            daily.transferCents += amountCents
+        }
+    }
+
+    const expenseBreakdown = [...expenseCategories.values()]
+        .sort((left, right) => {
+            if (left.totalCents > right.totalCents) return -1
+            if (left.totalCents < right.totalCents) return 1
+            if (left.categoryId === null) return right.categoryId === null ? 0 : 1
+            if (right.categoryId === null) return -1
+            return left.categoryId < right.categoryId
+                ? -1
+                : left.categoryId > right.categoryId
+                  ? 1
+                  : 0
+        })
+        .map((category) => ({
+            categoryId: category.categoryId,
+            name: category.name,
+            icon: category.icon,
+            section: category.section,
+            total: fromCents(category.totalCents),
+            transactionCount: category.transactionCount,
+            percentage:
+                expenseTotalCents === 0n
+                    ? 0
+                    : (Number(category.totalCents) / Number(expenseTotalCents)) * 100,
+        }))
+
+    return {
+        month,
+        totals: {
+            incomeTotal: fromCents(incomeTotalCents),
+            expenseTotal: fromCents(expenseTotalCents),
+            transferTotal: fromCents(transferTotalCents),
+            netTotal: fromCents(incomeTotalCents - expenseTotalCents),
+            transactionCount: transactions.length,
+        },
+        counts,
+        dailyCashFlow: [...dailyTotals.values()].map((day) => ({
+            date: day.date,
+            incomeTotal: fromCents(day.incomeCents),
+            expenseTotal: fromCents(day.expenseCents),
+            transferTotal: fromCents(day.transferCents),
+            netTotal: fromCents(day.incomeCents - day.expenseCents),
+        })),
+        expenseBreakdown,
+    }
+}
+
+export const getTransactionOverview = async (
+    authUser: AuthUser,
+    query: GetTransactionOverviewQueryInput,
+) => {
+    const profile = await getOrCreateUserProfile(authUser)
+    const { start, next } = getUtcMonthRange(query.month)
+    const filterOptions = buildTransactionFilterOptions(query)
+
+    const transactions = await prisma.$transaction(
+        async (tx) => {
+            await validateTransactionFilterOwnership(profile.id, query, tx)
+            return findOverviewTransactionsByUserProfileId(profile.id, filterOptions, tx)
+        },
+        { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
+    )
+
+    return aggregateTransactionOverview(query.month, start, next, transactions)
 }
 
 export const createTransaction = async (authUser: AuthUser, input: CreateTransactionInput) => {
