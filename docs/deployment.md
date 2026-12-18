@@ -89,7 +89,22 @@ do not infer completion from this document or from issue status.
 
 The [security model](security.md) records the High Effect advisory in the
 Prisma dependency chain and the evidence/limitations from the security audit.
-The repository does not yet verify the final production install or deployment
-artifact. Decide and document the supported remediation or risk disposition
-before production release; do not rely on an isolated `--omit=optional`
-experiment as an implemented mitigation.
+A local packaging test generated and built the application before installing
+with `npm ci --omit=dev --omit=optional`. That mode retained the compiled
+generated Prisma Client and PostgreSQL adapter, excluded `prisma`,
+`@prisma/config`, and Effect, and passed `/health` and `/ready` against the
+isolated local `dwmc_api_test` database. In contrast, a standard
+`npm ci --omit=dev` still installs the optional `prisma@*` peer declared by
+`@prisma/client@7.10.1`, bringing in the CLI/config/Effect chain and reporting
+the advisory. Omitting optional dependencies as well excludes that peer. This
+validates a possible packaging boundary only; no production host or deployment
+artifact is configured or verified here, and the advisory remains in the
+default dependency graph.
+
+Before adopting this packaging boundary, verify the selected host's build and
+runtime install behavior, inclusion of the generated client, absence of the
+CLI dependency chain in the final artifact, and health/readiness against its
+runtime database. Keep schema migrations in a separate trusted, CLI-capable
+operation with the required migration credentials. Track the unresolved
+advisory in [issue #1](https://github.com/bastiegag/dwmc-api/issues/1) and do
+not treat this local experiment as remediation or formal risk acceptance.
