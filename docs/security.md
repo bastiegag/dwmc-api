@@ -1,0 +1,98 @@
+# Security Model
+
+This document describes implemented application controls and distinguishes
+them from open hardening work and deployment requirements that have not been
+verified. It is not a production security certification.
+
+## Current assessment
+
+The read-only [Backend Security Audit](audits/BACKEND_SECURITY_AUDIT.md)
+reviewed
+[`142468822dce954254ea97cb57cce4c608715868`](https://github.com/bastiegag/dwmc-api-legacy/commit/142468822dce954254ea97cb57cce4c608715868)
+on 2026-12-15 and its 2026-12-16 follow-ups. It found no confirmed exploitable
+application-code vulnerability or cross-user access path in the reviewed
+scope. This finding is limited to that audited revision and evidence; it does
+not establish that every deployment requirement is met.
+
+| Classification                           | Current evidence                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| ---------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Confirmed application-code vulnerability | None identified in the audited scope.                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| Vulnerable dependency                    | Effect `3.20.0` is present through the Prisma dependency chain and is covered by High advisory [GHSA-7589-6fvf-x4pw](https://github.com/advisories/GHSA-7589-6fvf-x4pw). Current tracking is open [issue #1](https://github.com/bastiegag/dwmc-api/issues/1), recreated from [legacy issue #60](https://github.com/bastiegag/dwmc-api-legacy/issues/60). No affected application call path was identified, but production packaging and deployment reachability remain unverified. |
+| Resolved dependency advisory             | `semver@7.8.6` is the patched version in the development dependency tree for [GHSA-rfgr-cjwv-66j6](https://github.com/advisories/GHSA-rfgr-cjwv-66j6). It is not in the production-only tree. The installed version and audit results recorded in the audit establish remediation.                                                                                                                                                                                                 |
+| Defense-in-depth gap                     | PostgreSQL RLS is not configured, and most same-owner relationships are validated by services rather than composite database constraints. This was not shown to permit an authorization bypass and is not classified as a confirmed vulnerability.                                                                                                                                                                                                                                 |
+| Unverified deployment requirement        | No production host, database role/grant model, TLS edge, remote migration process, rate limiting, backup/restore process, monitoring, or production log-retention policy is configured in this repository.                                                                                                                                                                                                                                                                         |
+
+The audit observed `npm audit` and `npm audit --omit=dev` exiting non-zero for
+the Effect advisory. Three package records (`effect`, `@prisma/config`, and
+`prisma`) correspond to that one advisory. A separate experiment showed that
+omitting optional dependencies can remove the chain from a test installation;
+that packaging mode is not configured or verified for a deployment and must
+not be treated as a mitigation.
+
+## Authentication and authorization
+
+Supabase Auth issues bearer tokens. The API validates each token with
+`supabase.auth.getUser(token)` and derives the local profile from the returned
+identity. It does not accept a client-supplied profile ID as authority.
+Passwords, sessions, signup, and email recovery belong to Supabase Auth.
+
+All current `/api/v1` resource routes require authentication. Resource reads
+and writes are scoped to the resolved `UserProfile.id`, and services validate
+ownership of referenced accounts, categories, sections, and budget sections.
+Frontend route guards are a UX measure, not backend authorization.
+
+The frontend Signup feature flag is also only a UI control. Public registration
+must be disabled or otherwise restricted in the Supabase project settings
+before a private or production deployment; test existing sign-in and recovery
+flows after applying that setting.
+
+## Database boundaries
+
+Prisma queries use profile-scoped filters, and the reviewed raw SQL uses
+parameterized values. PostgreSQL foreign keys enforce profile ownership
+references and the composite owner/month relation between budgets and budget
+sections. Several other relationships do not include the profile ID in their
+database foreign key, so service-level ownership validation remains essential.
+
+No RLS policies are present. The audit found no user-accessible bypass through
+the application, so the absence of RLS is a defense-in-depth consideration,
+not a confirmed vulnerability. Evaluate database constraints or RLS only with
+a concrete threat model and migration plan; do not weaken existing service
+authorization.
+
+## HTTP controls and privacy
+
+The application currently:
+
+- caps request bodies at 1 MiB;
+- applies Hono secure response headers;
+- allows the configured `APP_ORIGIN` via CORS;
+- assigns request IDs and logs method, path, status, and duration;
+- avoids logging request bodies, authorization headers, and query values;
+- returns generic error details for unexpected failures.
+
+HTTPS/TLS termination, network restrictions, rate limiting, log access and
+retention, and monitoring are deployment responsibilities. `GET /health` and
+`GET /ready` are public; readiness reports database connectivity only.
+
+Use the Supabase publishable anon key for this backend configuration. Never
+place a Supabase service-role key, production database credential, or other
+secret in source control, client-visible configuration, or logs. `.env.example`
+contains placeholders; `.env` is local-only.
+
+## Production verification
+
+Production security requirements are not yet verified. Before exposing a
+deployment, complete the hosting-neutral checklist in
+[Production Deployment](deployment.md) and track deployment work in
+[issue #2](https://github.com/bastiegag/dwmc-api/issues/2), recreated from
+[legacy issue #62](https://github.com/bastiegag/dwmc-api-legacy/issues/62).
+In particular,
+verify TLS, exact CORS origin, private/encrypted database access, least-
+privilege and separate runtime/migration credentials, safe migration and
+rollback procedures, backups and restoration, rate limiting, monitoring,
+logging and retention, Signup restrictions, and exposed build artifacts.
+
+See the dated [audit report](audits/BACKEND_SECURITY_AUDIT.md) for the full
+authorization matrix, dependency evidence, test coverage, limitations, and
+release-readiness assessment.
