@@ -18,21 +18,30 @@ RUN DATABASE_URL=postgresql://localhost:5432/dwmc_build?schema=public \
     && ./node_modules/.bin/tsc \
     && find dist -type f ! -name '*.js' -delete
 
-FROM node:24-bookworm-slim AS runtime
+FROM node:24-bookworm-slim AS production-dependencies
+
+WORKDIR /app
+
+COPY package.json package-lock.json ./
+RUN npm ci --omit=dev --omit=optional --ignore-scripts \
+    && npm ls --omit=dev --omit=optional --depth=0 \
+    && npm audit --omit=dev --omit=optional \
+    && node -e 'for (const name of ["effect", "prisma", "@prisma/config"]) { try { require.resolve(name); throw new Error(`${name} must not be installed`) } catch (error) { if (error.code !== "MODULE_NOT_FOUND") throw error } }' \
+    && rm -rf /root/.npm
+
+FROM gcr.io/distroless/nodejs24-debian13:nonroot AS runtime
 
 ENV NODE_ENV=production
 ENV PORT=3000
 
 WORKDIR /app
 
-COPY package.json package-lock.json ./
-RUN npm ci --omit=dev --omit=optional --ignore-scripts \
-    && rm -rf /root/.npm
+COPY --from=production-dependencies --chown=nonroot:nonroot /app/node_modules ./node_modules
+COPY --from=build --chown=nonroot:nonroot /app/dist ./dist
+COPY --chown=nonroot:nonroot package.json ./package.json
 
-COPY --from=build --chown=node:node /app/dist ./dist
-
-USER node
+USER nonroot
 
 EXPOSE 3000
 
-CMD ["node", "dist/server.js"]
+CMD ["dist/server.js"]

@@ -11,21 +11,28 @@ should be read as already implemented or verified.
 
 ## Production image
 
-The image uses two `node:24-bookworm-slim` stages:
+The image uses three stages:
 
-1. The build stage installs the lockfile exactly, generates the Prisma client
-   into the source tree, and compiles `src/` to `dist/`.
-2. The runtime stage installs only production dependencies with
-   `npm ci --omit=dev --omit=optional --ignore-scripts`, copies only `dist/`,
-   and runs as the built-in non-root `node` user.
+1. The `node:24-bookworm-slim` build stage installs the lockfile, generates
+   Prisma Client, and compiles `src/` to `dist/`. OpenSSL is installed only in
+   this stage for Prisma CLI compatibility.
+2. The production-dependency stage runs
+   `npm ci --omit=dev --omit=optional --ignore-scripts`, verifies the
+   top-level dependency tree and absence of Prisma CLI/Effect packages, and
+   runs `npm audit --omit=dev --omit=optional`.
+3. The final stage is
+   `gcr.io/distroless/nodejs24-debian13:nonroot`. It contains the Node runtime,
+   production dependencies, compiled JavaScript, and package metadata only.
+   The Distroless Node entrypoint runs `dist/server.js` directly as UID 65532;
+   the runtime includes neither a shell nor npm.
 
 The optional dependency omission is intentional. With this Prisma version,
 `@prisma/client` declares the Prisma CLI as an optional peer; omitting optional
 dependencies keeps `prisma`, `@prisma/config`, and the transitive `effect`
 package out of the runtime image. This narrows the deployed artifact but does
 not remove the advisory from the default lockfile graph or close issue #1.
-The runtime install does not run package lifecycle scripts because the Prisma
-client was generated in the build stage.
+The production dependency install does not run package lifecycle scripts
+because Prisma Client was generated in the build stage.
 
 Build and run the image locally without putting secrets in the image:
 
@@ -94,6 +101,47 @@ The local PostgreSQL instance is configured without SSL, so it correctly
 rejected that connection; a successful certificate and hostname verification
 requires a TLS-enabled PostgreSQL endpoint and was not tested against remote
 Supabase.
+
+### Image size comparison and optimization
+
+The initial `463.62 MiB` measurement was an `arm64` image. To compare runtime
+choices consistently for Render, all alternatives were built for `linux/amd64`
+and measured with `docker image inspect --format '{{.Size}}'` after starting
+each image so Docker Desktop had unpacked its layers:
+
+| Runtime image                        | Size (bytes) | Size (MiB) | Result                                         |
+| ------------------------------------ | -----------: | ---------: | ---------------------------------------------- |
+| `node:24-bookworm-slim` baseline     |  467,373,572 |     445.72 | Debian slim                                    |
+| `node:24-alpine`                     |  377,439,572 |     359.95 | Compatible; npm and Alpine shell retained      |
+| Alpine with only the Node executable |  333,193,527 |     317.76 | Compatible, but custom runtime assembly        |
+| Distroless Node 24 Debian 12         |  336,361,770 |     320.78 | Rejected; runtime was Node 24.14.0             |
+| Distroless Node 24 Debian 13         |  348,154,473 |     332.03 | Selected; Node 24.24.0, non-root, no shell/npm |
+
+The selected Distroless runtime reduces the same-platform baseline by
+119,219,099 bytes (**113.70 MiB / 25.51%**). The 250 MiB goal was not reached
+by any tested candidate. The custom Alpine image with only the Node executable
+was 14.27 MiB smaller, but requires manually assembling the Node binary and
+its Alpine runtime libraries. The selected official Distroless Node image
+reduces the runtime attack surface by shipping no shell or package manager
+while retaining Node 24.24.0; this is the preferred security/maintenance
+trade-off.
+
+The Docker image size is not the same as the live merged filesystem size.
+`docker image inspect` accounts for image layer content, including lower-layer
+files later removed by whiteouts; `du` inside a container reports only files
+visible in the merged filesystem. For example, the amd64 slim baseline measured
+445.72 MiB by image inspection and about 335 MiB live with `du`. `docker
+history` is useful for attributing layer deltas, but its displayed sizes are
+rounded and are not a substitute for one consistent image-size measurement.
+
+The Distroless production-dependency stage reports zero npm audit findings
+and verifies the installed tree before copying it into the final image. npm is
+intentionally absent from the runtime, so the final container cannot run npm
+commands; run the documented dependency checks in the build/dependency stage.
+The final image was also exercised on linux/amd64 against local PostgreSQL:
+health/readiness, CRUD, transactions, external CA-file readability, and
+SIGTERM shutdown passed. Full certificate-chain and hostname verification was
+not possible because the local PostgreSQL endpoint does not enable TLS.
 
 The package is currently private and declares version `0.1.0`. A planned
 `v1.0.0-beta.1` release does not by itself configure a deployment or make the
