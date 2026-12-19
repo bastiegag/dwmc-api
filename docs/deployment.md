@@ -55,6 +55,218 @@ controlled operation using a migration-capable credential separate from the
 least-privilege runtime credential. Verify rollback and recovery behavior
 without assuming schema rollback is safe.
 
+### Supabase staging schema and roles
+
+For a new, empty Supabase staging database, use the dedicated `dwmc` schema.
+This keeps application objects separate from `public` and from Supabase-managed
+schemas. The existing Prisma 7 configuration gets the migration connection from
+`prisma.config.ts`; `prisma migrate deploy` uses the connection URL's `schema`
+parameter. The PrismaPg factory reads that same parameter and passes it as the
+adapter schema and PostgreSQL connection `search_path`; raw SQL therefore
+resolves in `dwmc` too. The committed migration SQL is unqualified, so both
+existing migrations run in the selected schema without editing migration
+history or adding schema annotations. Use the same `schema=dwmc` value for
+migration and runtime URLs.
+
+This selector preserves local development: the existing local `.env`,
+`.env.example`, Docker Compose service, and integration-test configuration
+continue to target `public`. Do not change those URLs to `dwmc` unless you
+intentionally provision and migrate a local `dwmc` schema as well.
+
+Provisioning uses two SQL scripts because Supabase's `postgres` role is not a
+true PostgreSQL superuser. The role/bootstrap script is
+[`scripts/supabase-provision-database.sql`](../scripts/supabase-provision-database.sql);
+run it in the SQL Editor as `postgres`. It requires `CREATEROLE` and ownership
+of the connected database so it can grant the migrator temporary schema-create
+permission. The previous procedure's unconditional `ALTER ROLE ... NOSUPERUSER`
+and `ALTER ROLE ... SET search_path` statements attempted to alter existing
+roles. Supabase's `postgres` role can create roles but is not a true
+superuser; removing the `SUPERUSER` attribute from an existing superuser role
+requires a true superuser and produced the reported `42501`. The previous
+`ALTER SCHEMA ... OWNER` and `ALTER DEFAULT PRIVILEGES FOR ROLE ...` operations
+also ran under the wrong role. The updated bootstrap creates missing,
+least-privilege application roles, but **never alters roles or memberships**.
+Existing attributes and memberships are checked; unsafe or unexpected state
+stops the transaction for manual inspection.
+
+The schema and object-grant script is
+[`scripts/supabase-provision-schema.sql`](../scripts/supabase-provision-schema.sql);
+run it through a verified Session pooler connection as `dwmc_migrator`. That
+role creates and owns `dwmc`, and configures grants on objects it owns. Neither
+script modifies Supabase-managed roles or schemas. Neither script contains a
+password. After the bootstrap script creates missing roles, set separate,
+random passwords for them in the Supabase Dashboard's Database → Roles page;
+never put passwords in a script, repository, or command history. Use these
+dedicated role names only. If either name already exists for another purpose,
+inspect its ownership and direct grants before proceeding.
+
+Role responsibilities:
+
+| Role            | Grants and limits                                                                                                                                                                                                                      |
+| --------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `dwmc_migrator` | Owns `dwmc` and objects created by migrations; has database `CONNECT` and schema-owner DDL permissions. It has no superuser, role creation, database creation, replication, or RLS-bypass privileges.                                  |
+| `dwmc_runtime`  | Has database `CONNECT`, schema `USAGE`, and `SELECT`/`INSERT`/`UPDATE`/`DELETE` on application tables, plus enum `USAGE` and sequence `USAGE`/`SELECT`. It cannot create objects in `dwmc`, and has no access to `_prisma_migrations`. |
+
+The migrator-run script revokes `PUBLIC` access on the application schema and
+its tables, sequences, and enums, and configures default grants for objects
+created by `dwmc_migrator`. It does not grant either application role
+membership in Supabase's `anon`, `authenticated`, `service_role`, or other
+managed roles. Both roles use `NOINHERIT`; any existing membership is treated
+as an error rather than revoked. PostgreSQL privileges granted to `PUBLIC` are
+inherited by every role and cannot be canceled with a role-specific `REVOKE`.
+In particular, some PostgreSQL versions grant `USAGE` on `public` to `PUBLIC`;
+audit effective access to `public` and Supabase-managed schemas in the target
+project. The scripts intentionally do not revoke global Supabase privileges
+or alter managed-schema grants.
+
+The default privileges apply to new tables, sequences, and types created by
+`dwmc_migrator`, so future application migrations receive runtime access. The
+metadata table is the intentional exception: the migrator-run script revokes
+runtime access to `_prisma_migrations`. Run that script again after each
+migration deployment and before application traffic resumes.
+
+#### Connection strings and TLS
+
+In the Supabase Dashboard, open **Connect**, select **Session pooler**, and
+download the database root certificate from **Database → Settings**. Store the
+certificate on the host running the API and on the trusted migration runner.
+Use the Session pooler host and project reference shown for the target project.
+The custom-role username through the shared Session pooler includes the project
+reference:
+
+```text
+postgresql://dwmc_migrator.<PROJECT_REF>:<URL_ENCODED_PASSWORD>@<SESSION_POOLER_HOST>:5432/postgres?schema=dwmc&sslmode=verify-full&sslrootcert=<URL_ENCODED_CERTIFICATE_PATH>
+postgresql://dwmc_runtime.<PROJECT_REF>:<URL_ENCODED_PASSWORD>@<SESSION_POOLER_HOST>:5432/postgres?schema=dwmc&sslmode=verify-full&sslrootcert=<URL_ENCODED_CERTIFICATE_PATH>
+```
+
+Replace placeholders using secret-manager values and the Dashboard's exact
+Session pooler details. URL-encode the password and certificate path as
+required. `sslmode=verify-full` requires TLS, verifies the certificate chain,
+and verifies the pooler hostname; `sslrootcert` points to the downloaded CA
+certificate. Do not weaken this to `require`, which encrypts but does not
+authenticate the server. Keep each complete URL in the corresponding migration
+or runtime secret, not in source control or logs.
+
+#### Provision and deploy
+
+1. Create a fresh Supabase staging project or confirm the target is an empty,
+   disposable staging database. Do not run this initial migration history
+   against a database containing an existing application schema.
+2. In **Connect**, record the Session pooler hostname and project reference;
+   download the database root certificate.
+3. Run `scripts/supabase-provision-database.sql` in the SQL Editor as the
+   administrative `postgres` role. It targets the database to which the editor
+   is connected. Missing roles are created with restricted attributes. If
+   either role already exists with unexpected attributes or any membership,
+   the script aborts without altering it; inspect and resolve that state before
+   retrying.
+4. In **Database → Roles**, set distinct random passwords for
+   `dwmc_migrator` and `dwmc_runtime`. The bootstrap script temporarily grants
+   database `CREATE` to `dwmc_migrator` only while schema `dwmc` does not yet
+   exist. Connect through the Session pooler as `dwmc_migrator` and run the
+   schema script:
+
+    ```bash
+    psql "host=<SESSION_POOLER_HOST> port=5432 dbname=postgres user=dwmc_migrator.<PROJECT_REF> sslmode=verify-full sslrootcert=<PATH_TO_CA_CERTIFICATE>" \
+      -v ON_ERROR_STOP=1 \
+      -f scripts/supabase-provision-schema.sql
+    ```
+
+    `psql` prompts for the role password. This command omits Prisma's
+    `schema=dwmc` URL parameter because it is a Prisma option; the SQL itself
+    qualifies the schema.
+
+5. Re-run `scripts/supabase-provision-database.sql` in the SQL Editor as
+   `postgres`. Since `dwmc` now exists with the correct owner, this revokes the
+   temporary database `CREATE` grant from `dwmc_migrator`. Verify it is false
+   before migration. If schema provisioning failed before creating `dwmc`,
+   rerun the bootstrap script, then retry the schema script.
+6. Configure `DATABASE_URL` for a trusted migration job with the
+   `dwmc_migrator` Session pooler URL. Keep the migration job separate from the
+   application runtime and retrieve the secret from the deployment secret
+   manager. Apply only committed migrations:
+
+    ```bash
+    npm exec prisma migrate deploy
+    ```
+
+    Do not use `prisma migrate dev`, `prisma db push`, or `prisma migrate reset`
+    against staging or production. This repository's initial migration is for a
+    fresh database; an existing database needs a separately reviewed
+    forward-only migration and baselining plan.
+
+7. After migrations finish, connect as `dwmc_migrator` and rerun
+   `scripts/supabase-provision-schema.sql`. This grants runtime access to new
+   application objects and reasserts the `_prisma_migrations` denial. Then
+   configure the API's `DATABASE_URL` with the distinct `dwmc_runtime` URL.
+   Start the API only after the role, schema, migration, grants, certificate,
+   and connection checks below succeed.
+
+#### Verify, recover, and roll back
+
+After provisioning and migration, inspect role flags, memberships, schema
+ownership, and effective privileges in the SQL Editor:
+
+```sql
+SELECT rolname, rolsuper, rolcreaterole, rolcreatedb, rolinherit,
+       rolreplication, rolbypassrls
+FROM pg_roles
+WHERE rolname IN ('dwmc_migrator', 'dwmc_runtime');
+
+SELECT parent.rolname AS granted_role, member.rolname AS member
+FROM pg_auth_members AS membership
+JOIN pg_roles AS parent ON parent.oid = membership.roleid
+JOIN pg_roles AS member ON member.oid = membership.member
+WHERE member.rolname IN ('dwmc_migrator', 'dwmc_runtime');
+
+SELECT n.nspname, owner.rolname AS schema_owner,
+       has_schema_privilege('dwmc_runtime', n.oid, 'USAGE') AS runtime_usage,
+       has_schema_privilege('dwmc_runtime', n.oid, 'CREATE') AS runtime_create
+FROM pg_namespace AS n
+JOIN pg_roles AS owner ON owner.oid = n.nspowner
+WHERE n.nspname NOT LIKE 'pg_%'
+  AND n.nspname <> 'information_schema'
+ORDER BY n.nspname;
+
+SELECT has_database_privilege('dwmc_migrator', current_database(), 'CREATE')
+       AS migrator_can_create_schemas,
+       has_database_privilege('dwmc_runtime', current_database(), 'CREATE')
+       AS runtime_can_create_schemas;
+
+SELECT has_table_privilege('dwmc_runtime', migration_table.oid, 'SELECT')
+       AS runtime_can_read_migration_metadata,
+       has_table_privilege('dwmc_runtime', migration_table.oid, 'UPDATE')
+       AS runtime_can_update_migration_metadata
+FROM pg_class AS migration_table
+JOIN pg_namespace AS migration_schema
+  ON migration_schema.oid = migration_table.relnamespace
+WHERE migration_schema.nspname = 'dwmc'
+  AND migration_table.relname = '_prisma_migrations';
+```
+
+Expected: both roles have every elevated flag set to `false`; the membership
+query returns no rows; `dwmc` is owned by `dwmc_migrator`; runtime `USAGE` is
+true and `CREATE` is false; both migration metadata checks are false. Runtime
+should have no effective `USAGE` or `CREATE` on Supabase-managed schemas, and
+both database `CREATE` checks should be false after the schema exists.
+Review any `public` access separately because PostgreSQL may grant `USAGE` on
+that schema to `PUBLIC`; this procedure does not remove shared Supabase
+privileges. Confirm that application tables/enums are in `dwmc` and that no
+application objects were created in `public`. Test both URLs from their actual
+hosts with certificate verification enabled. Verify normal profile provisioning,
+transactions, and CRUD through the application, and confirm the runtime
+connection cannot create a table in `dwmc` or update `_prisma_migrations`.
+
+If migration or verification fails, stop deployment and preserve the database.
+Inspect migration status and logs using the migration credential; do not edit
+or mark committed migrations applied. Prefer a reviewed forward fix. To roll
+back an application release, restore the previous application artifact and its
+compatible runtime configuration; do not assume database DDL can be rolled
+back safely. Restore from a verified backup only under the project's recovery
+procedure. Drop `dwmc` or either role only for a confirmed disposable staging
+project after explicit approval and backup review, never as automatic failure
+cleanup.
+
 ## Security and operations checklist
 
 Before production exposure, the deployment owner must verify and document:
