@@ -76,6 +76,16 @@ describe('PostgreSQL persistence and domain integration', () => {
         await prisma.$disconnect()
     })
 
+    it('uses the configured schema for raw SQL', async () => {
+        const configuredSchema =
+            new URL(process.env['DATABASE_URL']!).searchParams.get('schema') ?? 'public'
+        const result = await prisma.$queryRaw<Array<{ schema: string }>>`
+            SELECT current_schema() AS schema
+        `
+
+        expect(result[0]?.schema).toBe(configuredSchema)
+    })
+
     it('keeps profiles and their resources isolated', async () => {
         const accountOne = await createAccount(userOne, {
             name: 'One account',

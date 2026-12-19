@@ -113,12 +113,14 @@ from `@prisma/client`.
 The application and seed script share the client factory in
 `src/db/create-prisma-client.ts`, which initializes `PrismaClient` with the
 official `@prisma/adapter-pg` PostgreSQL driver adapter. The factory passes the
-URL's PostgreSQL schema separately to the adapter and preserves other
-connection URL options. It sets a 5-second connection timeout and a 5-minute
-idle timeout; the `pg` pool maximum remains its default. Application startup
-still validates `DATABASE_URL`, reuses the development singleton, and
-disconnects through the existing shutdown lifecycle. Client generation needs
-a `DATABASE_URL` value but does not connect to the database.
+URL's PostgreSQL schema separately to the adapter and sets that schema as the
+connection's `search_path`, so both Prisma models and unqualified raw SQL use
+the same schema. Other connection URL options are preserved. It sets a 5-second
+connection timeout and a 5-minute idle timeout; the `pg` pool maximum remains
+its default. Application startup still validates `DATABASE_URL`, reuses the
+development singleton, and disconnects through the existing shutdown
+lifecycle. Client generation needs a `DATABASE_URL` value but does not connect
+to the database.
 
 Integration tests use a separate database named exactly `dwmc_api_test`.
 The integration command must explicitly set `NODE_ENV=test`,
