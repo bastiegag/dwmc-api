@@ -14,10 +14,23 @@ const server = serve(
     },
 )
 
+let shuttingDown = false
+
 const shutdown = async (signal: string) => {
+    if (shuttingDown) {
+        return
+    }
+
+    shuttingDown = true
     console.log(`Received ${signal}; shutting down`)
     server.close()
-    await prisma.$disconnect()
+
+    try {
+        await prisma.$disconnect()
+    } catch (error) {
+        console.error('Failed to disconnect Prisma cleanly during shutdown', error)
+        process.exitCode = 1
+    }
 }
 
 process.once('SIGTERM', () => void shutdown('SIGTERM'))

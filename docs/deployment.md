@@ -2,11 +2,146 @@
 
 ## Status
 
-This repository is local-first. It does not define a production host, container
-image, deployment workflow, hosted database, remote migration process, or
-production secrets. GitHub Actions validates code and runs isolated tests; it
-does not deploy the API. No production requirement below should be read as
-already implemented or verified.
+This repository is local-first. The committed [`Dockerfile`](../Dockerfile)
+defines a production image for a Render web service, but this repository does
+not define a Render service, deployment workflow, hosted database, remote
+migration job, or production secrets. GitHub Actions validates code and runs
+isolated tests; it does not deploy the API. No production requirement below
+should be read as already implemented or verified.
+
+## Production image
+
+The image uses three stages:
+
+1. The `node:24-bookworm-slim` build stage installs the lockfile, generates
+   Prisma Client, and compiles `src/` to `dist/`. OpenSSL is installed only in
+   this stage for Prisma CLI compatibility.
+2. The production-dependency stage runs
+   `npm ci --omit=dev --omit=optional --ignore-scripts`, verifies the
+   top-level dependency tree and absence of Prisma CLI/Effect packages, and
+   runs `npm audit --omit=dev --omit=optional`.
+3. The final stage is
+   `gcr.io/distroless/nodejs24-debian13:nonroot`. It contains the Node runtime,
+   production dependencies, compiled JavaScript, and package metadata only.
+   The Distroless Node entrypoint runs `dist/server.js` directly as UID 65532;
+   the runtime includes neither a shell nor npm.
+
+The optional dependency omission is intentional. With this Prisma version,
+`@prisma/client` declares the Prisma CLI as an optional peer; omitting optional
+dependencies keeps `prisma`, `@prisma/config`, and the transitive `effect`
+package out of the runtime image. This narrows the deployed artifact but does
+not remove the advisory from the default lockfile graph or close issue #1.
+The production dependency install does not run package lifecycle scripts
+because Prisma Client was generated in the build stage.
+
+Build and run the image locally without putting secrets in the image:
+
+```bash
+docker build --pull -t dwmc-api:local .
+docker run --rm --init --env-file .env \
+  -p 3000:3000 \
+  dwmc-api:local
+```
+
+Render supplies `PORT`; the image defaults to `3000` for local use. The
+container has no migration command or migration credentials. For a local
+production-image check, run the container with a local PostgreSQL
+`DATABASE_URL`, then request `/health` and `/ready`; inspect the running
+process with `docker exec` and confirm it is not root. Also inspect
+`npm ls --omit=dev --omit=optional --depth=0` and run
+`npm audit --omit=dev --omit=optional` in a disposable runtime container.
+The expected runtime tree contains no Prisma CLI, `@prisma/config`, or
+`effect`.
+
+`DATABASE_URL` may include `sslmode=verify-full` and an externally mounted
+`sslrootcert` path. For Render, provide the CA certificate through the
+platform's secret-file mechanism (or an equivalent protected mount), make the
+path readable by the `node` user, and reference that path in the injected
+connection URL. Never copy a CA certificate, credential, `.env` file, or
+environment-specific setting into the image or pass it as a build argument.
+
+The server closes its listener before disconnecting Prisma on `SIGTERM` or
+`SIGINT`; repeated signals are ignored while shutdown is in progress. Render
+should allow its normal termination grace period so in-flight requests can
+finish.
+
+### Local image validation record
+
+The image was built locally on 2026-12-18 as `dwmc-api:validation` from the
+committed Dockerfile. The final image measured **486,141,945 bytes
+(463.62 MiB)** and ran with `User=node` (UID/GID 1000). The runtime container
+reported `/health` as `200`, `/ready` as `200` against the local
+`dwmc_api_test` PostgreSQL database, and completed a profile/account/transaction
+CRUD flow plus an atomic Prisma transaction. Sending `SIGTERM` produced the
+expected shutdown log and a clean container exit.
+
+Inside the final container, `npm audit --omit=dev --omit=optional` reported
+zero vulnerabilities. `npm ls` confirmed that `effect`, `prisma`, and
+`@prisma/config` were absent. The runtime filesystem contained compiled
+JavaScript and required runtime dependencies only: application source,
+migrations, tests, source maps, declarations, documentation, environment
+files, certificates, and private-key files were absent. Image configuration
+and build history contained no credentials or private keys. The base package
+documentation contains a synthetic private-key example from `dotenv`; it is
+not an application secret.
+
+The build-stage `npm ci` still reports three high vulnerabilities because the
+Prisma CLI development graph contains the tracked Effect advisory. The
+runtime install reports zero vulnerabilities, and Prisma generation completes
+without warnings after installing OpenSSL in the build stage. The build uses a
+non-secret placeholder `DATABASE_URL` only because Prisma 7 requires the
+variable while loading configuration; it never connects to that URL and the
+value is not copied into the runtime stage.
+
+The runtime was also tested with a read-only CA certificate mounted at
+`/run/secrets/pg-ca.crt` and a connection URL using
+`sslmode=verify-full&sslrootcert=/run/secrets/pg-ca.crt`. The certificate file
+was read successfully and the connection reached PostgreSQL TLS negotiation.
+The local PostgreSQL instance is configured without SSL, so it correctly
+rejected that connection; a successful certificate and hostname verification
+requires a TLS-enabled PostgreSQL endpoint and was not tested against remote
+Supabase.
+
+### Image size comparison and optimization
+
+The initial `463.62 MiB` measurement was an `arm64` image. To compare runtime
+choices consistently for Render, all alternatives were built for `linux/amd64`
+and measured with `docker image inspect --format '{{.Size}}'` after starting
+each image so Docker Desktop had unpacked its layers:
+
+| Runtime image                        | Size (bytes) | Size (MiB) | Result                                         |
+| ------------------------------------ | -----------: | ---------: | ---------------------------------------------- |
+| `node:24-bookworm-slim` baseline     |  467,373,572 |     445.72 | Debian slim                                    |
+| `node:24-alpine`                     |  377,439,572 |     359.95 | Compatible; npm and Alpine shell retained      |
+| Alpine with only the Node executable |  333,193,527 |     317.76 | Compatible, but custom runtime assembly        |
+| Distroless Node 24 Debian 12         |  336,361,770 |     320.78 | Rejected; runtime was Node 24.14.0             |
+| Distroless Node 24 Debian 13         |  348,154,473 |     332.03 | Selected; Node 24.24.0, non-root, no shell/npm |
+
+The selected Distroless runtime reduces the same-platform baseline by
+119,219,099 bytes (**113.70 MiB / 25.51%**). The 250 MiB goal was not reached
+by any tested candidate. The custom Alpine image with only the Node executable
+was 14.27 MiB smaller, but requires manually assembling the Node binary and
+its Alpine runtime libraries. The selected official Distroless Node image
+reduces the runtime attack surface by shipping no shell or package manager
+while retaining Node 24.24.0; this is the preferred security/maintenance
+trade-off.
+
+The Docker image size is not the same as the live merged filesystem size.
+`docker image inspect` accounts for image layer content, including lower-layer
+files later removed by whiteouts; `du` inside a container reports only files
+visible in the merged filesystem. For example, the amd64 slim baseline measured
+445.72 MiB by image inspection and about 335 MiB live with `du`. `docker
+history` is useful for attributing layer deltas, but its displayed sizes are
+rounded and are not a substitute for one consistent image-size measurement.
+
+The Distroless production-dependency stage reports zero npm audit findings
+and verifies the installed tree before copying it into the final image. npm is
+intentionally absent from the runtime, so the final container cannot run npm
+commands; run the documented dependency checks in the build/dependency stage.
+The final image was also exercised on linux/amd64 against local PostgreSQL:
+health/readiness, CRUD, transactions, external CA-file readability, and
+SIGTERM shutdown passed. Full certificate-chain and hostname verification was
+not possible because the local PostgreSQL endpoint does not enable TLS.
 
 The package is currently private and declares version `0.1.0`. A planned
 `v1.0.0-beta.1` release does not by itself configure a deployment or make the
@@ -48,12 +183,29 @@ is not a production upgrade path or a way to baseline an existing database.
 only. Do not use it, `prisma db push`, or `prisma migrate reset` against a
 production or unidentified database.
 
-No remote migration job or credential separation is configured. Before
-deployment, design and review a forward-only migration/baselining strategy for
-the actual database state. Run production migrations as an explicit,
-controlled operation using a migration-capable credential separate from the
-least-privilege runtime credential. Verify rollback and recovery behavior
-without assuming schema rollback is safe.
+The application image never runs migrations. Before deployment, design and
+review a forward-only migration/baselining strategy for the actual database
+state. Run migrations as an explicit, controlled operation using a
+CLI-capable migration runner and `dwmc_migrator`, separate from the
+least-privilege `dwmc_runtime` credential used by the web service. Verify
+rollback and recovery behavior without assuming schema rollback is safe.
+
+For each release, from a trusted migration runner with the repository checkout
+and the migration CA certificate:
+
+```bash
+DATABASE_URL='postgresql://...dwmc_migrator...&schema=dwmc&sslmode=verify-full&sslrootcert=...' \
+  npm ci
+npm exec prisma migrate deploy
+```
+
+Use the secret manager to supply the complete URL; do not place it in shell
+history, logs, source control, or the application image. Re-run the schema
+grant procedure as the migrator after a successful migration, verify the
+runtime role cannot access `_prisma_migrations`, and only then restart or
+scale the web service with its distinct `dwmc_runtime` URL. `prisma migrate
+dev`, `prisma db push`, and `prisma migrate reset` remain local-development
+commands only.
 
 ### Supabase staging schema and roles
 

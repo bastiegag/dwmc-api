@@ -91,6 +91,26 @@ place a Supabase service-role key, production database credential, or other
 secret in source control, client-visible configuration, or logs. `.env.example`
 contains placeholders; `.env` is local-only.
 
+## Container packaging and Effect advisory
+
+The production [`Dockerfile`](../Dockerfile) uses separate build,
+production-dependency, and Distroless runtime stages. Prisma generation and
+TypeScript compilation happen in the build stage. The production-dependency
+stage installs with `--omit=dev --omit=optional`, checks the dependency tree,
+and runs the production npm audit without lifecycle scripts. The final
+Distroless image is owned and started by UID 65532 and contains the compiled
+application, generated Prisma client, and runtime dependencies only; it has no
+shell or npm. This excludes Prisma CLI, `@prisma/config`, and Effect from the
+deployed runtime tree.
+
+This is a packaging mitigation, not a dependency fix or risk acceptance.
+Effect remains in the default lockfile graph through Prisma, and issue #1
+remains open pending a compatible upstream fix or a separately reviewed
+alternative. Keep the production dependency-tree and audit checks in the
+Docker build stage, because npm is intentionally absent from the final image.
+Retain evidence that no credentials or build secrets are present in image
+layers or history.
+
 ## Production verification
 
 Production security requirements are not yet verified. Before exposing a
