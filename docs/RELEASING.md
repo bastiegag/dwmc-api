@@ -1,11 +1,25 @@
 # Development and Releases
 
-This repository is a local-first V1. There is no staging or production deployment
-pipeline, hosted application database, or automated remote migration workflow.
+This repository is a local-first V1. The `staging` branch is used for
+integration and pre-production validation, and `main` is the stable
+production-release branch. Neither branch has an automated deployment
+pipeline or hosted application database, and there is no automated remote
+migration workflow.
 
 Local setup and daily development commands are documented in
 [Development](development.md). Testing and CI commands are documented in
 [Testing](testing.md).
+
+## Branch and pull request flow
+
+Feature and fix branches target `staging`. After integration and validation,
+open a release pull request from `staging` to `main`. CI runs the quality and
+PostgreSQL integration jobs for pull requests to either protected branch and
+on pushes to both branches. The branch rulesets continue to require
+`Lint, typecheck, test and build` and `PostgreSQL integration tests`.
+
+CI is validation only. Merging to `main` does not publish or deploy the
+application; deployment remains a separate future decision.
 
 ## Release status
 
@@ -18,9 +32,11 @@ CI build as a production release.
 ## Quality gate
 
 GitHub Actions runs formatting, linting, typechecking, Vitest, the TypeScript
-build, and a separate PostgreSQL integration job on pull requests and pushes to
-`main`. It does not require a live database, Supabase account, deployment
-credentials, or production secrets.
+build, and a separate PostgreSQL integration job on pull requests targeting
+`staging` and `main`, and on pushes to both branches. It does not require a
+live Supabase account, deployment credentials, or production secrets. The
+quality job uses a non-connectable database URL for Prisma generation; the
+integration job uses an isolated PostgreSQL service.
 
 Before any public release or deployment, review the open dependency risk in
 [Security Model](security.md), complete the provider-neutral requirements in

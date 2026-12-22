@@ -32,6 +32,19 @@ needs a `DATABASE_URL` value.
 The API listens on `http://localhost:3000`. `GET /health` and `GET /ready` are
 public; authenticated resources are under `/api/v1`.
 
+## Branch workflow
+
+- `staging` is the integration and pre-production validation branch.
+- `main` is the stable production-release branch.
+- Create feature and fix branches from the current `staging` branch and open
+  their pull requests against `staging`.
+- Open release pull requests from `staging` against `main`.
+
+The CI workflow runs on pull requests targeting either permanent branch and
+again after pushes to either branch. CI validates code only; it does not
+deploy either branch. See [Testing](testing.md) for workflow checks and
+required status-check names.
+
 ## Commands
 
 | Command                    | Purpose                                                |
