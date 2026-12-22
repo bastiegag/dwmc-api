@@ -1,10 +1,8 @@
 # Development and Releases
 
-This repository is a local-first V1. The `staging` branch is used for
-integration and pre-production validation, and `main` is the stable
-production-release branch. Neither branch has an automated deployment
-pipeline or hosted application database, and there is no automated remote
-migration workflow.
+`staging` is the GitHub default branch and is used for integration; `main` is
+the stable production branch. Their intended deployment roles and the current
+infrastructure status are documented in [Deployment](deployment.md).
 
 Local setup and daily development commands are documented in
 [Development](development.md). Testing and CI commands are documented in
@@ -12,22 +10,24 @@ Local setup and daily development commands are documented in
 
 ## Branch and pull request flow
 
-Feature and fix branches target `staging`. After integration and validation,
-open a release pull request from `staging` to `main`. CI runs the quality and
-PostgreSQL integration jobs for pull requests to either protected branch and
-on pushes to both branches. The branch rulesets continue to require
+Follow the branch naming, target, merge, hotfix synchronization, and permanent
+branch rules in [Development](development.md#branch-workflow). CI runs the
+quality and PostgreSQL integration jobs for pull requests to either permanent
+branch and on pushes to both branches. The branch rulesets continue to require
 `Lint, typecheck, test and build` and `PostgreSQL integration tests`.
 
 CI is validation only. Merging to `main` does not publish or deploy the
-application; deployment remains a separate future decision.
+application. See [Deployment](deployment.md) for the intended release flow,
+the current infrastructure status, and migration/rollback requirements.
 
 ## Release status
 
 `package.json` currently declares this package as private at version `0.1.0`.
 The planned name `v1.0.0-beta.1` is not a configured publish or deployment
-target. The repository has no release/tag workflow, package publication job,
-container build, or hosting-provider configuration. Do not treat a successful
-CI build as a production release.
+target. The repository has no release/tag workflow, package publication job, or
+configured Render service/deployment workflow. A production image is defined
+and locally validated, but no hosting deployment is configured. Do not treat
+a successful CI build as a production release.
 
 ## Quality gate
 

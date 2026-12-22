@@ -34,16 +34,27 @@ public; authenticated resources are under `/api/v1`.
 
 ## Branch workflow
 
-- `staging` is the integration and pre-production validation branch.
-- `main` is the stable production-release branch.
-- Create feature and fix branches from the current `staging` branch and open
-  their pull requests against `staging`.
-- Open release pull requests from `staging` against `main`.
+- `staging` is the default GitHub branch and integration branch. A deployed
+  staging environment is not currently configured or verified.
+- `main` is the stable production branch; do not use it as the integration
+  branch.
+- Create short-lived `feat/*`, `fix/*`, `docs/*`, and `ci/*` branches from
+  `staging`. Open development pull requests against `staging` and use
+  **Squash and merge**.
+- Open release pull requests from `staging` to `main` after release
+  validation. Use **Create a merge commit** to preserve the release boundary.
+- Keep `staging` and `main` permanent. Do not delete or routinely recreate
+  either branch.
+- For an urgent production hotfix, branch from `main` and use a reviewed pull
+  request into `main`. Promptly open a separate pull request to synchronize the
+  same fix back into `staging`; run CI there and resolve divergence before the
+  next release.
 
 The CI workflow runs on pull requests targeting either permanent branch and
 again after pushes to either branch. CI validates code only; it does not
 deploy either branch. See [Testing](testing.md) for workflow checks and
-required status-check names.
+required status-check names, and [Deployment](deployment.md) for release
+validation and rollback guidance.
 
 ## Commands
 
