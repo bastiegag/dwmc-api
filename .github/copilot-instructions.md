@@ -86,6 +86,7 @@ cross-repository frontend audits, consult the
 Copilot must not invent undocumented requirements, duplicate project documentation, introduce architectural patterns without justification, ignore existing conventions, weaken authorization, expose secrets, or leave implementation and documentation inconsistent. When documentation and assumptions conflict, inspect the code and tests, identify the discrepancy, and update the appropriate source and documentation together.
 
 <!-- BEGIN SHARED COPILOT INSTRUCTIONS -->
+
 # Shared Copilot instructions
 
 ## Engineering
