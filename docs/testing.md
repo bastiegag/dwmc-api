@@ -109,3 +109,22 @@ category metadata. PostgreSQL integration tests verify exact aggregate totals,
 filter parity with paginated Transaction History, renamed default-category
 metadata, transaction create/edit/delete visibility, cross-user isolation,
 deleted-account references, and independence from manual balance edits.
+
+## Branch CI and required status checks
+
+The single workflow in `.github/workflows/ci.yml` runs for pull requests
+targeting `staging` or `main`, and on pushes to both branches. Push runs
+provide post-merge validation. The workflow retains its existing `quality`
+and `integration` jobs and does not deploy.
+
+The active strict branch rulesets for `staging` and `main` require these
+existing status-check contexts:
+
+- `Lint, typecheck, test and build`
+- `PostgreSQL integration tests`
+
+Keep the job names stable unless both branch rulesets are deliberately
+updated. Workflow concurrency is isolated by workflow and pull-request number
+(or branch ref for pushes), so a run on `staging` cannot cancel a run on
+`main`. Newer runs may cancel superseded runs for the same pull request or
+branch.

@@ -119,8 +119,10 @@ the exact command, guard behavior, cleanup scope, and CI setup. Never point it
 at `dwmc_api`, a production database, or an unidentified database.
 
 `npm run validate` covers formatting, linting, typechecking, tests, and the
-production build. The active CI workflow runs the same quality gates for this
-repository.
+production build. CI runs its quality and PostgreSQL integration jobs on pull
+requests targeting `staging` or `main`, and on pushes to either branch. CI
+does not deploy the application; see [Releasing](docs/RELEASING.md) for the
+branch flow.
 
 To reset local application data, run `npm run db:reset`; this is destructive
 and must only be used when intentionally discarding local data. Never use it
