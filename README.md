@@ -9,8 +9,11 @@
 
 `dwmc-api` is the local Hono/TypeScript backend for DWMC, a personal budgeting application. It validates Supabase Auth access tokens, enforces ownership, and persists domain data with Prisma in local PostgreSQL.
 
-> **Status:** Local-first V1 backend. This repository does not configure a
-> production host or deployment pipeline; see [Production Deployment](docs/deployment.md).
+> **Status:** Local-first V1 backend. `staging` is the default integration
+> branch and `main` is reserved for stable production releases. The repository
+> has a Render-ready production image, but no verified staging URL, Render
+> service, or deployment pipeline. See [Development](docs/development.md) and
+> [Deployment](docs/deployment.md) for the workflow and implementation status.
 
 The companion frontend is [`dwmc-client`](https://github.com/bastiegag/dwmc-client). The web application owns presentation, routing, forms, and API consumption; this repository owns domain rules, authorization, financial data, persistence, and the HTTP contract.
 
@@ -140,8 +143,8 @@ database.
 - [Development](docs/development.md)
 - [Testing](docs/testing.md)
 - [Releasing](docs/RELEASING.md)
+- [Deployment](docs/deployment.md)
 - [Security model](docs/security.md)
-- [Production deployment](docs/deployment.md)
 - [Backend security audit](docs/audits/BACKEND_SECURITY_AUDIT.md)
 - [Frontend repository](https://github.com/bastiegag/dwmc-client)
 

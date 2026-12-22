@@ -3,11 +3,30 @@
 ## Status
 
 This repository is local-first. The committed [`Dockerfile`](../Dockerfile)
-defines a production image for a Render web service, but this repository does
-not define a Render service, deployment workflow, hosted database, remote
-migration job, or production secrets. GitHub Actions validates code and runs
-isolated tests; it does not deploy the API. No production requirement below
-should be read as already implemented or verified.
+defines a production image intended for a Render web service, but this
+repository does not define a Render service, deployment workflow, hosted
+database, remote migration job, or production secrets. GitHub Actions validates
+code and runs isolated tests; it does not deploy the API. No production
+requirement below should be read as already implemented or verified.
+
+`staging` is the GitHub default branch and integration branch; `main` is
+reserved for stable production releases. Neither branch currently has a
+verified deployment. No current staging API URL is documented or available;
+`http://localhost:3000` is local development only.
+
+| Capability                    | Intended strategy                                                     | Status                                                                                                               |
+| ----------------------------- | --------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| Frontend development branches | Vercel Preview deployments                                            | Planned in the companion `dwmc-client`; no verified Preview URL.                                                     |
+| Frontend staging              | Automatic deployment from `staging`                                   | Planned in the companion frontend; no verified staging URL.                                                          |
+| Backend staging               | Render deploy after successful CI                                     | The production image is defined and locally validated; no Render service, deploy workflow, or API URL is configured. |
+| Supabase                      | Separate staging and future production projects                       | Planned; no environment projects or URLs were verified.                                                              |
+| Database migrations           | Explicit, reviewed operation separate from backend runtime deployment | The procedure and least-privilege roles are documented below; no remote migration runner or database is configured.  |
+| Production release            | Controlled release from `main`                                        | Planned; no production service or deployment pipeline is configured.                                                 |
+| Versioning                    | SemVer, Git tag, and GitHub Release                                   | Planned; there is no release/tag workflow or published release.                                                      |
+
+GitHub deployment records and application deployment environments were not
+present when this document was reviewed. Confirm and record the real frontend,
+API, and Supabase URLs before treating any environment as available.
 
 ## Production image
 
@@ -43,7 +62,8 @@ docker run --rm --init --env-file .env \
   dwmc-api:local
 ```
 
-Render supplies `PORT`; the image defaults to `3000` for local use. The
+The intended Render runtime supplies `PORT`; the image defaults to `3000` for
+local use. The
 container has no migration command or migration credentials. For a local
 production-image check, run the container with a local PostgreSQL
 `DATABASE_URL`, then request `/health` and `/ready`; inspect the running
@@ -170,6 +190,33 @@ appropriate ingress restrictions, and the exact `APP_ORIGIN` configuration.
 `GET /health` is a process liveness response. `GET /ready` checks PostgreSQL
 connectivity and returns `503` when it is unavailable; both routes are public.
 
+## Release validation and deployment order
+
+The intended branch and merge process is documented in
+[Development](development.md#branch-workflow). For each change, require the
+existing quality and PostgreSQL integration checks before merging to
+`staging`. When staging services are configured, validate `/health`,
+`/ready`, authentication, API ownership boundaries, and the frontend's
+representative user flows against the staging Supabase project. No staging
+URLs are currently available, so live pre-production validation cannot yet be
+performed.
+
+For a controlled production release, open a reviewed pull request from
+`staging` to `main` and require the same CI checks. Review the release artifact,
+security and dependency findings, frontend/API compatibility, and migration
+plan before merging with **Create a merge commit**. After production hosting is
+approved and configured, deploy the reviewed `main` revision to Render only
+after successful CI. Apply any database migration separately through the
+reviewed migration procedure below; the API runtime must never run migrations
+at startup. Verify health/readiness, authentication, core API flows, logs, and
+monitoring after deployment.
+
+Once the release process is approved, assign a Semantic Version (SemVer) Git
+tag to the release commit and publish GitHub Release notes. Prerelease tags
+such as `v1.0.0-beta.1` require explicit release approval. There is currently
+no release/tag automation, configured Render deployment, or published
+release.
+
 ## Database and migrations
 
 The committed migration history contains:
@@ -207,7 +254,12 @@ scale the web service with its distinct `dwmc_runtime` URL. `prisma migrate
 dev`, `prisma db push`, and `prisma migrate reset` remain local-development
 commands only.
 
-### Supabase staging schema and roles
+### Planned Supabase staging schema and roles
+
+The schema and role procedure below describes a future, empty staging database;
+it is not evidence that a staging Supabase project or database currently
+exists. Keep staging and production Supabase projects, credentials, and
+redirect configuration separate.
 
 For a new, empty Supabase staging database, use the dedicated `dwmc` schema.
 This keeps application objects separate from `public` and from Supabase-managed
