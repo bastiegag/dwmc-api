@@ -2,23 +2,21 @@
 
 ## Status
 
-This repository is local-first. The native Node.js 24 Render build is now
-defined by `npm run build:render`, but this repository does not define a Render
-service, deployment workflow, hosted database, remote migration job, or
-production secrets. GitHub Actions validates code and runs isolated tests; it
-does not deploy the API. No staging or production deployment requirement below
-should be read as remotely verified.
+The native Node.js 24 Render build is defined by `npm run build:render`. This
+repository does not define a Render service, deployment workflow, hosted
+database, remote migration job, or production secrets. GitHub Actions
+validates code and runs isolated tests; it does not deploy the API.
 
 `staging` is the GitHub default branch and integration branch; `main` is
-reserved for stable production releases. Neither branch currently has a
-verified deployment. No current staging API URL is documented or available;
+reserved for stable production releases. Native staging acceptance is recorded
+in issue #20, but its URL is intentionally not duplicated here;
 `http://localhost:3000` is local development only.
 
 | Capability                    | Intended strategy                                                     | Status                                                                                                              |
 | ----------------------------- | --------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
 | Frontend development branches | Vercel Preview deployments                                            | Planned in the companion `dwmc-client`; no verified Preview URL.                                                    |
 | Frontend staging              | Automatic deployment from `staging`                                   | Planned in the companion frontend; no verified staging URL.                                                         |
-| Backend staging               | Native Node.js 24 Render deploy after successful CI                   | The native build is defined and locally validated; Render staging remains pending manual verification.              |
+| Backend staging               | Native Node.js 24 Render deploy after successful CI                   | Accepted in issue #20 using synthetic data; production rollout remains pending.                                     |
 | Supabase                      | Separate staging and future production projects                       | Planned; no environment projects or URLs were verified.                                                             |
 | Database migrations           | Explicit, reviewed operation separate from backend runtime deployment | The procedure and least-privilege roles are documented below; no remote migration runner or database is configured. |
 | Production release            | Controlled release from `main`                                        | Planned; no production service or deployment pipeline is configured.                                                |
@@ -92,163 +90,28 @@ runtime or the intended staging services.
 
 ### Rollback
 
-Keep the current Docker deployment unchanged while native staging is being
-validated. If the native service fails startup, health/readiness, TLS,
-authentication, rate-limit, CRUD, transaction, or shutdown checks, stop the
-native rollout and restore the last known-good Docker deployment and its
-configuration. Do not roll back a database schema by assumption; use the
-reviewed forward-fix or database recovery procedure. Record the failed commit,
-observed symptoms, logs without secrets, and the restoration result before
-retrying.
+If the native service fails startup, health/readiness, TLS, authentication,
+rate-limit, CRUD, transaction, or shutdown checks, stop the rollout and restore
+the last known-good native commit. Do not roll back a database schema by
+assumption; use the reviewed forward-fix or database recovery procedure.
+Record the failed commit, observed symptoms, logs without secrets, and the
+restoration result before retrying. The historical Docker deployment at commit
+`2fd74a7` is retained only as a recovery reference; it is not part of the
+current production configuration.
 
-## Production image
+## Historical Docker recovery reference
 
-The image uses three stages:
+Native staging acceptance was completed and recorded in issue #20. The
+production Dockerfile and container scanning configuration are removed by this
+change; the last staging commit containing them is
+[`2fd74a7`](https://github.com/bastiegag/dwmc-api/tree/2fd74a745df673b443638a3394fa5df34b08b62b).
+Use that reviewed commit or a previously retained deployment artifact only as
+a recovery reference. Do not treat the historical Docker image as a security
+fix: the previously identified container `libc6` vulnerability was not fixed
+by this migration.
 
-1. The `node:24-bookworm-slim` build stage installs the lockfile, generates
-   Prisma Client, and compiles `src/` to `dist/`. OpenSSL is installed only in
-   this stage for Prisma CLI compatibility.
-2. The production-dependency stage runs
-   `npm ci --omit=dev --omit=optional --ignore-scripts`, verifies the
-   top-level dependency tree and absence of Prisma CLI/Effect packages, and
-   runs `npm audit --omit=dev --omit=optional`.
-3. The final stage is
-   `gcr.io/distroless/nodejs24-debian13:nonroot`. It contains the Node runtime,
-   production dependencies, compiled JavaScript, and package metadata only.
-   The Distroless Node entrypoint runs `dist/server.js` directly as UID 65532;
-   the runtime includes neither a shell nor npm.
-
-The optional dependency omission is intentional. With this Prisma version,
-`@prisma/client` declares the Prisma CLI as an optional peer; omitting optional
-dependencies keeps `prisma`, `@prisma/config`, and the transitive `effect`
-package out of the runtime image. This narrows the deployed artifact but does
-not remove the advisory from the default lockfile graph or close issue #1.
-The production dependency install does not run package lifecycle scripts
-because Prisma Client was generated in the build stage.
-
-Build and run the image locally without putting secrets in the image:
-
-```bash
-docker build --pull -t dwmc-api:local .
-docker run --rm --init --env-file .env \
-  -p 3000:3000 \
-  dwmc-api:local
-```
-
-The intended Render runtime supplies `PORT`; the image defaults to `3000` for
-local use. The
-container has no migration command or migration credentials. For a local
-production-image check, run the container with a local PostgreSQL
-`DATABASE_URL`, then request `/health` and `/ready`; inspect the running
-process with `docker exec` and confirm it is not root. Also inspect
-`npm ls --omit=dev --omit=optional --depth=0` and run
-`npm audit --omit=dev --omit=optional` in a disposable runtime container.
-The expected runtime tree contains no Prisma CLI, `@prisma/config`, or
-`effect`.
-
-`DATABASE_URL` may include `sslmode=verify-full` and an externally mounted
-`sslrootcert` path. For Render, provide the CA certificate through the
-platform's secret-file mechanism (or an equivalent protected mount), make the
-path readable by the `node` user, and reference that path in the injected
-connection URL. Never copy a CA certificate, credential, `.env` file, or
-environment-specific setting into the image or pass it as a build argument.
-
-The server closes its listener before disconnecting Prisma on `SIGTERM` or
-`SIGINT`; repeated signals are ignored while shutdown is in progress. Render
-should allow its normal termination grace period so in-flight requests can
-finish.
-
-### Local image validation record
-
-The image was built locally on 2026-12-18 as `dwmc-api:validation` from the
-committed Dockerfile. The final image measured **486,141,945 bytes
-(463.62 MiB)** and ran with `User=node` (UID/GID 1000). The runtime container
-reported `/health` as `200`, `/ready` as `200` against the local
-`dwmc_api_test` PostgreSQL database, and completed a profile/account/transaction
-CRUD flow plus an atomic Prisma transaction. Sending `SIGTERM` produced the
-expected shutdown log and a clean container exit.
-
-Inside the final container, `npm audit --omit=dev --omit=optional` reported
-zero vulnerabilities. `npm ls` confirmed that `effect`, `prisma`, and
-`@prisma/config` were absent. The runtime filesystem contained compiled
-JavaScript and required runtime dependencies only: application source,
-migrations, tests, source maps, declarations, documentation, environment
-files, certificates, and private-key files were absent. Image configuration
-and build history contained no credentials or private keys. The base package
-documentation contains a synthetic private-key example from `dotenv`; it is
-not an application secret.
-
-The build-stage `npm ci` still reports three high vulnerabilities because the
-Prisma CLI development graph contains the tracked Effect advisory. The
-runtime install reports zero vulnerabilities, and Prisma generation completes
-without warnings after installing OpenSSL in the build stage. The build uses a
-non-secret placeholder `DATABASE_URL` only because Prisma 7 requires the
-variable while loading configuration; it never connects to that URL and the
-value is not copied into the runtime stage.
-
-The runtime was also tested with a read-only CA certificate mounted at
-`/run/secrets/pg-ca.crt` and a connection URL using
-`sslmode=verify-full&sslrootcert=/run/secrets/pg-ca.crt`. The certificate file
-was read successfully and the connection reached PostgreSQL TLS negotiation.
-The local PostgreSQL instance is configured without SSL, so it correctly
-rejected that connection; a successful certificate and hostname verification
-requires a TLS-enabled PostgreSQL endpoint and was not tested against remote
-Supabase.
-
-### Image size comparison and optimization
-
-The initial `463.62 MiB` measurement was an `arm64` image. To compare runtime
-choices consistently for Render, all alternatives were built for `linux/amd64`
-and measured with `docker image inspect --format '{{.Size}}'` after starting
-each image so Docker Desktop had unpacked its layers:
-
-| Runtime image                        | Size (bytes) | Size (MiB) | Result                                         |
-| ------------------------------------ | -----------: | ---------: | ---------------------------------------------- |
-| `node:24-bookworm-slim` baseline     |  467,373,572 |     445.72 | Debian slim                                    |
-| `node:24-alpine`                     |  377,439,572 |     359.95 | Compatible; npm and Alpine shell retained      |
-| Alpine with only the Node executable |  333,193,527 |     317.76 | Compatible, but custom runtime assembly        |
-| Distroless Node 24 Debian 12         |  336,361,770 |     320.78 | Rejected; runtime was Node 24.14.0             |
-| Distroless Node 24 Debian 13         |  348,154,473 |     332.03 | Selected; Node 24.24.0, non-root, no shell/npm |
-
-The selected Distroless runtime reduces the same-platform baseline by
-119,219,099 bytes (**113.70 MiB / 25.51%**). The 250 MiB goal was not reached
-by any tested candidate. The custom Alpine image with only the Node executable
-was 14.27 MiB smaller, but requires manually assembling the Node binary and
-its Alpine runtime libraries. The selected official Distroless Node image
-reduces the runtime attack surface by shipping no shell or package manager
-while retaining Node 24.24.0; this is the preferred security/maintenance
-trade-off.
-
-The Docker image size is not the same as the live merged filesystem size.
-`docker image inspect` accounts for image layer content, including lower-layer
-files later removed by whiteouts; `du` inside a container reports only files
-visible in the merged filesystem. For example, the amd64 slim baseline measured
-445.72 MiB by image inspection and about 335 MiB live with `du`. `docker
-history` is useful for attributing layer deltas, but its displayed sizes are
-rounded and are not a substitute for one consistent image-size measurement.
-
-The Distroless production-dependency stage reports zero npm audit findings
-and verifies the installed tree before copying it into the final image. npm is
-intentionally absent from the runtime, so the final container cannot run npm
-commands; run the documented dependency checks in the build/dependency stage.
-The final image was also exercised on linux/amd64 against local PostgreSQL:
-health/readiness, CRUD, transactions, external CA-file readability, and
-SIGTERM shutdown passed. Full certificate-chain and hostname verification was
-not possible because the local PostgreSQL endpoint does not enable TLS.
-
-CI also scans the final Distroless runtime image with Trivy and retains the
-JSON report, immutable image identity, and inspection metadata. The scan fails
-for unapproved HIGH or CRITICAL findings; see
-[Production Image Security Scanning](image-security-scanning.md) for the
-exception process and safe failure-path test. This repository has no Render
-service definition or registry deployment workflow, so it cannot currently
-verify that Render deploys the exact CI-scanned image rather than independently
-rebuilding from source. A release must close that digest comparison gap before
-claiming deployed-image verification.
-
-The package is currently private and declares version `0.1.0`. A planned
-`v1.0.0-beta.1` release does not by itself configure a deployment or make the
-backend production-ready.
+Local Docker Compose PostgreSQL remains supported for development and guarded
+integration tests. It is not a production deployment mechanism.
 
 ## Runtime contract
 

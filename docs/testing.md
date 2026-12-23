@@ -116,13 +116,6 @@ filter parity with paginated Transaction History, renamed default-category
 metadata, transaction create/edit/delete visibility, cross-user isolation,
 deleted-account references, and independence from manual balance edits.
 
-The image-security job also runs
-`node --test scripts/enforce-trivy-gate.test.mjs`. These regression tests
-reject missing or incomplete Trivy reports, future approval dates, invalid
-exception sequences, non-exact finding matches, expired exceptions, mismatched
-image IDs, and production use of a staging-only exception. They also verify
-that a genuine Trivy report with scan results but zero vulnerabilities passes.
-
 The `Native production build` job runs `npm run build:render` with Node.js 24.
 It verifies the clean production-only install, Prisma generation, TypeScript
 output, blocking production audit, and absence of `effect`, `mysql2`, `prisma`,
@@ -151,12 +144,14 @@ existing status-check contexts:
 - `Lint, typecheck, test and build`
 - `PostgreSQL integration tests`
 
-The `Scan final production image` job is intended to become a required
-status-check context for both `staging` and `main` before image-scanning
-exceptions can be activated or releases can be approved. At the time of this
-documentation, the active rulesets have not been changed remotely and list
-only the two checks above; a repository maintainer must add the image-security
-context through the protected ruleset configuration. Keep the job name stable.
+The `Native production build` job must remain enabled and should be retained
+as a required check when the maintainer updates the rulesets for the native
+deployment.
+
+The obsolete `Scan final production image` context must be removed from the
+required status checks for both `staging` and `main`. This change does not
+modify remote rulesets. A maintainer must remove only that context and retain
+the quality, integration, native-build, and unrelated branch protections.
 
 Keep the job names stable unless both branch rulesets are deliberately
 updated. Workflow concurrency is isolated by workflow and pull-request number

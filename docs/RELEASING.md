@@ -25,9 +25,9 @@ the current infrastructure status, and migration/rollback requirements.
 `package.json` currently declares this package as private at version `0.1.0`.
 The planned name `v1.0.0-beta.1` is not a configured publish or deployment
 target. The repository has no release/tag workflow, package publication job, or
-configured Render service/deployment workflow. A production image is defined
-and locally validated, but no hosting deployment is configured. Do not treat
-a successful CI build as a production release.
+configured Render service/deployment workflow. The native production build is
+defined and locally validated, but no automated hosting deployment is
+configured. Do not treat a successful CI build as a production release.
 
 ## Quality gate
 
@@ -50,12 +50,11 @@ deployment security requirements (recreated from
 [legacy #62](https://github.com/bastiegag/dwmc-api-legacy/issues/62)). Issue
 status alone is not proof that either technical requirement is resolved.
 
-The final-image vulnerability gate and its time-bounded exception process are
-documented in [Production Image Security Scanning](image-security-scanning.md).
-Review the retained Trivy report and immutable image identity for the exact
-release candidate. Because no Render deployment workflow currently exists,
-release approval must also record how the deployed image digest will be matched
-to the scanned artifact.
+The native Render build performs the blocking production dependency audit and
+runtime dependency-isolation checks. Container image scanning and its
+time-bounded exception process are retired because production no longer uses a
+Docker image. Render deployment review must instead record the exact commit,
+environment, and post-deployment smoke-test evidence.
 
 ## Database Changes
 
