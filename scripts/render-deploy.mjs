@@ -46,7 +46,14 @@ const parseJson = async (response) => {
     }
 }
 
-const fetchWithTimeout = async (fetchImpl, url, options, timeoutMs) => {
+class HttpRequestError extends Error {
+    constructor(status) {
+        super(`Render API request failed (HTTP ${status})`)
+        this.status = status
+    }
+}
+
+const withRequestTimeout = async (operation, timeoutMs) => {
     const controller = new AbortController()
     let timer
     const timeout = new Promise((_, reject) => {
@@ -56,10 +63,7 @@ const fetchWithTimeout = async (fetchImpl, url, options, timeoutMs) => {
         }, timeoutMs)
     })
     try {
-        return await Promise.race([
-            fetchImpl(url, { ...options, signal: controller.signal }),
-            timeout,
-        ])
+        return await Promise.race([operation(controller.signal), timeout])
     } finally {
         clearTimeout(timer)
     }
@@ -78,14 +82,16 @@ const requestJson = async (
     let lastError
     for (let attempt = 0; attempt < retries; attempt += 1) {
         try {
-            const response = await fetchWithTimeout(fetchImpl, url, options, requestTimeoutMs)
-            const body = await parseJson(response)
-            if (response.ok) return body
-            if (!isTransientStatus(response.status) || attempt === retries - 1) {
-                throw new Error(`Render API request failed (HTTP ${response.status})`)
-            }
-            lastError = new Error(`Render API request failed transiently (HTTP ${response.status})`)
+            return await withRequestTimeout(async (signal) => {
+                const response = await fetchImpl(url, { ...options, signal })
+                const body = await parseJson(response)
+                if (!response.ok) throw new HttpRequestError(response.status)
+                return body
+            }, requestTimeoutMs)
         } catch (error) {
+            if (error instanceof HttpRequestError && !isTransientStatus(error.status)) {
+                throw error
+            }
             if (attempt === retries - 1) throw error
             lastError = error
         }
@@ -132,8 +138,10 @@ const pollDeployment = async ({
     maxAttempts = DEFAULT_POLL_ATTEMPTS,
     pollIntervalMs = DEFAULT_POLL_INTERVAL_MS,
     requestTimeoutMs = DEFAULT_REQUEST_TIMEOUT_MS,
+    onObserved = () => {},
 }) => {
     const deploymentUrl = `${RENDER_API_URL}/services/${encodeURIComponent(serviceId)}/deploys/${encodeURIComponent(deploymentId)}`
+    let lastObserved = {}
     for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
         const deployment = await requestJson(
             fetchImpl,
@@ -142,23 +150,45 @@ const pollDeployment = async ({
             { sleepImpl, requestTimeoutMs },
         )
         const actualCommit = deploymentCommit(deployment)
+        lastObserved = {
+            deploymentStatus: deployment.status ?? 'unknown',
+            actualDeployedCommit: actualCommit ?? null,
+        }
+        onObserved(deployment)
         if (actualCommit !== requestedCommit) {
             throw new DeploymentError(
                 'Render deployment commit does not match the requested commit',
+                {
+                    deploymentId,
+                    deploymentStatus: deployment.status ?? 'unknown',
+                    actualDeployedCommit: actualCommit ?? null,
+                },
             )
         }
         if (deployment.status === SUCCESS_STATUS) return deployment
         if (FAILURE_STATUSES.has(deployment.status)) {
-            throw new DeploymentError(`Render deployment failed with status ${deployment.status}`)
+            throw new DeploymentError(`Render deployment failed with status ${deployment.status}`, {
+                deploymentId,
+                deploymentStatus: deployment.status,
+                actualDeployedCommit: actualCommit ?? null,
+            })
         }
         if (!ACTIVE_STATUSES.has(deployment.status)) {
             throw new DeploymentError(
                 `Render returned an unknown deployment status: ${deployment.status}`,
+                {
+                    deploymentId,
+                    deploymentStatus: deployment.status ?? 'unknown',
+                    actualDeployedCommit: actualCommit ?? null,
+                },
             )
         }
         if (attempt < maxAttempts - 1) await sleepImpl(pollIntervalMs)
     }
-    throw new DeploymentError('Render deployment timed out')
+    throw new DeploymentError('Render deployment timed out', {
+        deploymentId,
+        ...lastObserved,
+    })
 }
 
 const expectedSmokeBody = {
@@ -202,13 +232,10 @@ const runSmokeTests = async (
         let lastError
         for (let attempt = 0; attempt < retries; attempt += 1) {
             try {
-                const response = await fetchWithTimeout(
-                    fetchImpl,
-                    `${apiBaseUrl}${path}`,
-                    {},
-                    requestTimeoutMs,
-                )
-                result = await readSmokeResponse(response, path)
+                result = await withRequestTimeout(async (signal) => {
+                    const response = await fetchImpl(`${apiBaseUrl}${path}`, { signal })
+                    return readSmokeResponse(response, path)
+                }, requestTimeoutMs)
                 if (result.passed) break
                 lastError = new Error(result.error)
             } catch (error) {
@@ -242,33 +269,30 @@ const createDeployment = async ({
 }) => {
     const url = `${RENDER_API_URL}/services/${encodeURIComponent(serviceId)}/deploys`
     try {
-        const response = await fetchWithTimeout(
-            fetchImpl,
-            url,
-            {
+        return await withRequestTimeout(async (signal) => {
+            const response = await fetchImpl(url, {
                 method: 'POST',
                 headers: renderHeaders(apiKey),
                 body: JSON.stringify({ commitId: commitSha }),
-            },
-            requestTimeoutMs,
-        )
-        const body = await parseJson(response)
-        if (response.ok) {
-            if (!body.id)
-                throw new DeploymentError('Render API response did not include a deployment ID')
-            return body
-        }
-        if (isTransientStatus(response.status)) {
-            throw new DeploymentError(
-                'Render deployment creation outcome is ambiguous; reconcile the service deploys before retrying',
-            )
-        }
-        throw new DeploymentError(`Render deployment creation failed (HTTP ${response.status})`)
+                signal,
+            })
+            const body = await parseJson(response)
+            if (response.ok) {
+                if (!body.id)
+                    throw new DeploymentError('Render API response did not include a deployment ID')
+                return body
+            }
+            if (isTransientStatus(response.status)) {
+                throw new DeploymentError(
+                    'Render deployment creation outcome is ambiguous; reconcile the service deploys before retrying',
+                )
+            }
+            throw new DeploymentError(`Render deployment creation failed (HTTP ${response.status})`)
+        }, requestTimeoutMs)
     } catch (error) {
         if (error instanceof DeploymentError) throw error
         throw new DeploymentError(
             `Render deployment creation outcome is ambiguous; reconcile the service deploys before retrying`,
-            { cause: error.message },
         )
     }
 }
@@ -301,6 +325,7 @@ export const deployToRender = async ({
         })
         result.deploymentId = deployment.id
         result.deploymentStatus = deployment.status ?? 'created'
+        result.actualDeployedCommit = deploymentCommit(deployment) ?? null
         const completed = await pollDeployment({
             fetchImpl,
             serviceId: deploymentConfig.serviceId,
@@ -311,6 +336,11 @@ export const deployToRender = async ({
             maxAttempts: pollAttempts,
             pollIntervalMs,
             requestTimeoutMs,
+            onObserved: (observed) => {
+                result.deploymentId = deployment.id
+                result.deploymentStatus = observed.status ?? 'unknown'
+                result.actualDeployedCommit = deploymentCommit(observed) ?? null
+            },
         })
         result.actualDeployedCommit = deploymentCommit(completed)
         result.deploymentStatus = completed.status
@@ -337,7 +367,7 @@ const runCli = async () => {
         refName: process.env.GITHUB_REF_NAME,
     }
     try {
-        console.log(JSON.stringify(await deployToRender(config)))
+        console.log(JSON.stringify(await deployToRender({ config })))
     } catch (error) {
         console.error(JSON.stringify({ ...error.details, error: error.message }))
         process.exitCode = 1
