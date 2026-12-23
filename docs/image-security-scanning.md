@@ -136,8 +136,9 @@ pass.
 
 ## Exceptions and remediation
 
-The default policy has no implicit allowlist; the committed exception list is
-empty. A release exception must be reviewed before merge and recorded in the
+The default policy has no implicit allowlist; the committed exception list
+contains only the explicitly approved, temporary staging exception documented
+below. A release exception must be reviewed before merge and recorded in the
 pull request and the security tracking issue. Adding an entry requires
 explicit approval from a repository maintainer through the normal protected
 branch pull-request review process. The workflow validates the approval
@@ -163,11 +164,12 @@ location for the transitive Effect advisory; issue
 [#2](https://github.com/bastiegag/dwmc-api/issues/2) tracks broader deployment
 hardening.
 
-### Proposed CVE-2026-146838 exception
+### Approved temporary CVE-2026-146838 staging exception
 
 The current image has one exact finding: `CVE-2026-146838` in Debian package
-`libc6` version `2.41-12+deb13u6`. This is a proposal, not an active
-exception; no entry has been added to the committed exception list.
+`libc6` version `2.41-12+deb13u6`. The exception is active only for staging
+after approval by `bastiegag` on 2026-12-22. It is not valid for `main` or any
+production release.
 
 Authoritative Debian and glibc advisories describe a buffer overflow when
 `wcrtomb` or `wcsrtombs` process CP1255 input while sizing output with
@@ -194,9 +196,10 @@ within 30 days of approval:
 | CVE/package/version | `CVE-2026-146838` / `libc6` / `2.41-12+deb13u6`                                        |
 | Environment         | `staging` only; never `main`                                                           |
 | Advisory URL        | [Debian security tracker](https://security-tracker.debian.org/tracker/CVE-2026-146838) |
-| Owner               | Backend maintainers                                                                    |
-| Review date         | 2026-12-22                                                                             |
-| Expiration          | Set by the approving maintainer, no later than 2027-01-21                              |
+| Owner               | `bastiegag`                                                                            |
+| Approved by         | `bastiegag`                                                                            |
+| Review date         | 2026-12-22T22:35:25-05:00                                                              |
+| Expiration          | 2027-01-21T22:35:24-05:00                                                              |
 | Removal condition   | Remove the exact entry and rebuild/scan when a patched Distroless image is available   |
 
 The upstream references are the
