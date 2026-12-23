@@ -17,7 +17,7 @@ in issue #20, but its URL is intentionally not duplicated here;
 | ----------------------------- | --------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
 | Frontend development branches | Vercel Preview deployments                                            | Planned in the companion `dwmc-client`; no verified Preview URL.                                                    |
 | Frontend staging              | Automatic deployment from `staging`                                   | Planned in the companion frontend; no verified staging URL.                                                         |
-| Backend staging               | Native Node.js 24 Render deploy after successful CI                   | Accepted in issue #20 using synthetic data; production rollout remains pending.                                     |
+| Backend staging               | Native Node.js 24 Render deploy after successful CI                   | Native staging accepted; manual GitHub Actions deployment succeeded; automatic deployment verification is pending.  |
 | Supabase                      | Separate staging and future production projects                       | Planned; no environment projects or URLs were verified.                                                             |
 | Database migrations           | Explicit, reviewed operation separate from backend runtime deployment | The procedure and least-privilege roles are documented below; no remote migration runner or database is configured. |
 | Production release            | Controlled release from `main`                                        | Planned; no production service or deployment pipeline is configured.                                                |
@@ -33,6 +33,12 @@ deployments but not changing service settings, environment variables,
 databases, or other workspace resources. Render keys are workspace-scoped, so
 the workspace and member role remain additional trust boundaries. Never use a
 personal credential in workflow logs or repository variables.
+
+The maintainer confirmed that the manual GitHub Actions staging deployment
+succeeded, Render Auto-Deploy is disabled, and the repository variable
+`RENDER_GHA_DEPLOY_ENABLED` is set to `true`. The manual deployment validates
+the workflow's manual staging path; it does not demonstrate that a completed
+post-merge CI run automatically triggers a staging deployment.
 
 ## Native Render runtime
 
@@ -122,13 +128,23 @@ with the service-scoped deploy endpoint above. If no matching deploy exists
 after provider state is confirmed, dispatch the workflow once again; never
 blindly repeat an ambiguous POST.
 
-Automatic staging deployment is guarded by the repository variable
-`RENDER_GHA_DEPLOY_ENABLED=true`. Leave it unset while Render Auto-Deploy is
-still enabled. For the initial transition, configure the staging environment,
-run the workflow manually against the accepted staging commit, and complete
-the smoke and rollback checks. Then disable Render Auto-Deploy, enable the
-repository variable, and confirm one subsequent push produces only one
-deployment. Do not disable Render Auto-Deploy as part of this code change.
+Automatic staging deployment is now enabled: Render Auto-Deploy is disabled
+and the maintainer has set `RENDER_GHA_DEPLOY_ENABLED=true`. For each new
+commit pushed to `staging`, the existing CI workflow must complete successfully
+first. Its `workflow_run` event then starts the staging deployment job, which
+checks the successful CI run and required jobs, confirms that the staging
+branch tip still matches the validated commit, and requests a Render deploy
+for that exact SHA. The job waits for Render, checks the returned commit, then
+requires both health and readiness smoke tests to pass.
+
+Automatic deployment has not yet been verified. After the next staging change
+is merged, confirm that a successful post-merge CI run starts exactly one
+`Deploy staging after CI` job, that its summary records the requested and
+deployed SHA and deployment ID, and that `/health` and `/ready` both pass.
+Confirm there is only one Render deployment for that commit. If CI fails, the
+workflow must not deploy. If deployment creation reports an ambiguous
+outcome, reconcile the recent Render deployments by commit before any manual
+retry; do not repeat the creation request blindly.
 
 Manual production deployment is available only from `main`, requires a full
 commit SHA, requires a successful push CI run for that exact current `main`
