@@ -39,16 +39,18 @@ Render web-service configuration for the native deployment must use:
 | Start command     | `npm start`                                                                                                            |
 | Health check path | `/health`                                                                                                              |
 
-`npm run build:render` performs a clean lockfile install with lifecycle scripts
-disabled, generates the Prisma client, compiles TypeScript, replaces the
-development install with `npm ci --omit=dev --omit=optional --ignore-scripts`,
-runs `npm ls --omit=dev --omit=optional --depth=0`, and runs the blocking
+`npm run build:render` performs a clean lockfile install with
+`npm ci --include=dev --ignore-scripts` so the build toolchain remains
+available even when Render sets `NODE_ENV=production`. It generates the Prisma
+client, compiles TypeScript, replaces the development install with
+`npm ci --omit=dev --omit=optional --ignore-scripts`, runs
+`npm ls --omit=dev --omit=optional --depth=0`, and runs the blocking
 `npm audit --omit=dev --omit=optional` check. It then verifies that
 `dist/server.js` exists and that `effect`, `mysql2`, `prisma`, and
 `@prisma/config` cannot be resolved from the production dependency tree.
-Prisma generation uses the configured `DATABASE_URL` when present; otherwise
-the build uses a loopback placeholder only to satisfy Prisma configuration and
-does not connect to it. No runtime secret is copied into the build artifact.
+Prisma generation always receives the non-sensitive loopback
+`postgresql://127.0.0.1:5432/dwmc_build?schema=public` build-only URL; it does
+not connect to that URL and never copies a runtime secret into the artifact.
 
 The native build does not run migrations. Render runtime configuration must
 provide `NODE_ENV=production`, `PORT` as supplied by Render,
