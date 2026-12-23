@@ -127,3 +127,8 @@ logging and retention, Signup restrictions, and exposed build artifacts.
 See the dated [audit report](audits/BACKEND_SECURITY_AUDIT.md) for the full
 authorization matrix, dependency evidence, test coverage, limitations, and
 release-readiness assessment.
+
+Cross-user staging verification, including the resource inventory, guarded
+HTTP integration test, two-account procedure, and current deployment
+limitation, is documented in
+[Staging Cross-User Isolation Verification](staging-cross-user-isolation.md).
