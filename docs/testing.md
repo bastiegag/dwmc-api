@@ -102,6 +102,12 @@ committed default-account backfill against legacy account rows in an isolated
 schema, checking that existing values and references remain untouched and that
 new IDs and names avoid collisions.
 
+The HTTP cross-user isolation regression uses the same guarded PostgreSQL
+database and deterministic two-user token fixtures. It exercises the Hono
+application boundary with real persistence; it does not contact Supabase or a
+deployed API. The staging procedure and its manual limitations are documented
+in [Staging Cross-User Isolation Verification](staging-cross-user-isolation.md).
+
 The transaction overview HTTP tests cover strict query validation,
 authentication, ownership, search and account-filter semantics, integer-cent
 aggregation beyond the history page size, zero-filled leap-month days, and
