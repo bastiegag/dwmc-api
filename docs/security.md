@@ -134,6 +134,21 @@ Docker build stage, because npm is intentionally absent from the final image.
 Retain evidence that no credentials or build secrets are present in image
 layers or history.
 
+The final Distroless image is scanned in CI with Trivy for OS and production
+Node dependency vulnerabilities. `HIGH` and `CRITICAL` findings fail the
+security gate unless a narrow, reviewed exception follows the time-bounded
+process in [Production Image Security Scanning](image-security-scanning.md).
+The scan also verifies that `effect`, `prisma`, `@prisma/config`, and `mysql2`
+are absent from the runtime image and that it runs as UID 65532. This is
+distinct from source lockfile auditing: issue #1 remains open for the
+transitive Effect advisory even when the reduced runtime image excludes it.
+
+CI retains the Trivy JSON report, immutable local image identity, and image
+inspection metadata as a 30-day artifact. There is currently no Render
+configuration proving that a deployed image is the exact image scanned by CI;
+see [Deployment](deployment.md) and the documented
+[Render verification gap](image-security-scanning.md#render-verification-gap).
+
 ## Production verification
 
 Production security requirements are not yet verified. Before exposing a

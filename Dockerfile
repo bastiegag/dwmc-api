@@ -26,7 +26,7 @@ COPY package.json package-lock.json ./
 RUN npm ci --omit=dev --omit=optional --ignore-scripts \
     && npm ls --omit=dev --omit=optional --depth=0 \
     && npm audit --omit=dev --omit=optional \
-    && node -e 'for (const name of ["effect", "prisma", "@prisma/config"]) { try { require.resolve(name); throw new Error(`${name} must not be installed`) } catch (error) { if (error.code !== "MODULE_NOT_FOUND") throw error } }' \
+    && node -e 'for (const name of ["effect", "prisma", "@prisma/config", "mysql2"]) { try { require.resolve(name); throw new Error(`${name} must not be installed`) } catch (error) { if (error.code !== "MODULE_NOT_FOUND") throw error } }' \
     && rm -rf /root/.npm
 
 FROM gcr.io/distroless/nodejs24-debian13:nonroot AS runtime

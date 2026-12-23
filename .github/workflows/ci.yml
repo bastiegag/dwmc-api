@@ -86,3 +86,96 @@ jobs:
                   DWMC_INTEGRATION_TEST: '1'
                   DATABASE_URL: postgresql://postgres:postgres@localhost:5432/dwmc_api_test?schema=public
               run: npm run test:integration
+
+    image-security:
+        name: Scan final production image
+        runs-on: ubuntu-latest
+        permissions:
+            contents: read
+        steps:
+            - name: Checkout repository
+              uses: actions/checkout@v6
+
+            - name: Test Trivy exception gate
+              run: node --test scripts/enforce-trivy-gate.test.mjs
+
+            - name: Build final production image
+              id: image
+              env:
+                  IMAGE: dwmc-api:${{ github.sha }}
+              run: |
+                  docker build --pull --iidfile image.iid --tag "$IMAGE" .
+                  echo "image=$IMAGE" >> "$GITHUB_OUTPUT"
+                  cat image.iid
+
+            - name: Record immutable image identity
+              env:
+                  IMAGE: ${{ steps.image.outputs.image }}
+              run: |
+                  docker image inspect "$IMAGE" > image-inspect.json
+                  docker image inspect "$IMAGE" --format '{{.Id}}' | tee image-digest.txt
+                  {
+                    echo "### Final image identity"
+                    echo
+                    echo '```text'
+                    cat image-digest.txt
+                    echo '```'
+                  } >> "$GITHUB_STEP_SUMMARY"
+
+            - name: Verify runtime contents and non-root user
+              env:
+                  IMAGE: ${{ steps.image.outputs.image }}
+              run: |
+                  docker run --rm "$IMAGE" -e '
+                    const forbidden = ["effect", "prisma", "@prisma/config", "mysql2"];
+                    for (const name of forbidden) {
+                      try {
+                        require.resolve(name);
+                        throw new Error(`${name} is present in the runtime image`);
+                      } catch (error) {
+                        if (error.code !== "MODULE_NOT_FOUND") throw error;
+                      }
+                    }
+                    if (process.getuid() !== 65532) {
+                      throw new Error(`expected UID 65532, got ${process.getuid()}`);
+                    }
+                  '
+
+            - name: Scan final image with Trivy
+              id: trivy
+              uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+              continue-on-error: true
+              with:
+                  image-ref: ${{ steps.image.outputs.image }}
+                  format: json
+                  output: trivy-report.json
+                  severity: HIGH,CRITICAL
+                  ignore-unfixed: false
+                  exit-code: '0'
+                  scanners: vuln
+
+            - name: Upload image scan reports
+              if: always()
+              uses: actions/upload-artifact@v6
+              with:
+                  name: production-image-security-${{ github.sha }}
+                  if-no-files-found: error
+                  retention-days: 30
+                  path: |
+                      trivy-report.json
+                      image-inspect.json
+                      image-digest.txt
+
+            - name: Enforce image security gate
+              if: always()
+              env:
+                  DEPLOYMENT_ENV: ${{ github.event_name == 'pull_request' && github.base_ref || github.ref_name }}
+              run: |
+                  if [ "${{ steps.trivy.outcome }}" != "success" ]; then
+                    echo "Trivy failed to produce a valid scan."
+                    exit 1
+                  fi
+                  IMAGE_ID=$(cat image-digest.txt)
+                  node scripts/enforce-trivy-gate.mjs \
+                    trivy-report.json security/trivy-exceptions.json \
+                    "$DEPLOYMENT_ENV" "$IMAGE_ID"

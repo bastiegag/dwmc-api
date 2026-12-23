@@ -50,6 +50,13 @@ deployment security requirements (recreated from
 [legacy #62](https://github.com/bastiegag/dwmc-api-legacy/issues/62)). Issue
 status alone is not proof that either technical requirement is resolved.
 
+The final-image vulnerability gate and its time-bounded exception process are
+documented in [Production Image Security Scanning](image-security-scanning.md).
+Review the retained Trivy report and immutable image identity for the exact
+release candidate. Because no Render deployment workflow currently exists,
+release approval must also record how the deployed image digest will be matched
+to the scanned artifact.
+
 ## Database Changes
 
 Prisma owns the local PostgreSQL schema. Edit `prisma/schema.prisma`, run

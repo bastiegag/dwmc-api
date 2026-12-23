@@ -1,0 +1,16 @@
+[
+    {
+        "id": "CVE-2026-146838",
+        "package": "libc6",
+        "installedVersion": "2.41-12+deb13u6",
+        "severity": "HIGH",
+        "advisoryUrl": "https://security-tracker.debian.org/tracker/CVE-2026-146838",
+        "owner": "bastiegag",
+        "approvedBy": "bastiegag",
+        "approvedAt": "2026-12-22T22:35:25-05:00",
+        "reviewDate": "2026-12-22T22:35:25-05:00",
+        "expiresAt": "2027-01-21T22:35:24-05:00",
+        "environment": "staging",
+        "justification": "The current image contains libc6 2.41-12+deb13u6, for which Debian and the upstream glibc advisory describe a buffer overflow when wcrtomb or wcsrtombs process CP1255 input while sizing output with MB_CUR_MAX. CP1255 is used only by the yi_US locale and CP1258 is unsupported by any locale. The DWMC runtime does not set LANG or LC_ALL, contains no locale data directories, defaults Node's ICU locale to en-US, and application source does not call the affected native conversion functions. Reachable exposure is low for the current staging image but not zero because native Node or a future dependency could invoke glibc conversion behavior. The exception is limited to staging, expires within 30 days, must be removed immediately when a patched Distroless image is available, and does not authorize main or production releases. Upstream references: https://sourceware.org/git/?p=glibc.git;a=blob_plain;f=advisories/GLIBC-SA-2026-0036 and https://bugs.debian.org/cgi-bin/bugreport.cgi?bug=1157142."
+    }
+]

@@ -163,6 +163,16 @@ health/readiness, CRUD, transactions, external CA-file readability, and
 SIGTERM shutdown passed. Full certificate-chain and hostname verification was
 not possible because the local PostgreSQL endpoint does not enable TLS.
 
+CI also scans the final Distroless runtime image with Trivy and retains the
+JSON report, immutable image identity, and inspection metadata. The scan fails
+for unapproved HIGH or CRITICAL findings; see
+[Production Image Security Scanning](image-security-scanning.md) for the
+exception process and safe failure-path test. This repository has no Render
+service definition or registry deployment workflow, so it cannot currently
+verify that Render deploys the exact CI-scanned image rather than independently
+rebuilding from source. A release must close that digest comparison gap before
+claiming deployed-image verification.
+
 The package is currently private and declares version `0.1.0`. A planned
 `v1.0.0-beta.1` release does not by itself configure a deployment or make the
 backend production-ready.
