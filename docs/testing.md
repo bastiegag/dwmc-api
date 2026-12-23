@@ -148,6 +148,22 @@ The `Native production build` job must remain enabled and should be retained
 as a required check when the maintainer updates the rulesets for the native
 deployment.
 
+The `Deploy Render` workflow is not a CI required check. Its automatic
+staging path runs only after a successful post-merge `CI` push run and remains
+disabled until `RENDER_GHA_DEPLOY_ENABLED=true` is configured during the
+provider cutover. Manual staging and production dispatches verify the exact
+revision and required CI jobs before deployment. Pull-request workflows never
+receive Render credentials.
+
+Deployment orchestration tests in
+[`scripts/render-deploy.test.mjs`](../scripts/render-deploy.test.mjs) and
+[`scripts/verify-ci-run.test.mjs`](../scripts/verify-ci-run.test.mjs) use
+synthetic mocked API responses. They cover successful deployments, failed
+deployments, bounded timeouts, commit mismatches, transient API failures,
+smoke-test failures, missing configuration, stale revisions, pull-request
+runs, failed required jobs, and production branch restrictions. They do not
+prove access to Render or a deployed service.
+
 The obsolete `Scan final production image` context must be removed from the
 required status checks for both `staging` and `main`. This change does not
 modify remote rulesets. A maintainer must remove only that context and retain
