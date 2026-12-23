@@ -96,6 +96,9 @@ jobs:
             - name: Checkout repository
               uses: actions/checkout@v6
 
+            - name: Test Trivy exception gate
+              run: node --test scripts/enforce-trivy-gate.test.mjs
+
             - name: Build final production image
               id: image
               env:

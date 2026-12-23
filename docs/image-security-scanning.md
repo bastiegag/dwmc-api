@@ -15,8 +15,11 @@ retained. The repository's
 [`security/trivy-exceptions.json`](../security/trivy-exceptions.json) file is
 then checked by [`scripts/enforce-trivy-gate.mjs`](../scripts/enforce-trivy-gate.mjs):
 every HIGH or CRITICAL finding must match an exact, active exception or the job
-fails. The existing `npm audit --omit=dev --omit=optional` check in the
-Dockerfile continues to run independently and is not replaced by Trivy.
+fails. Before evaluating findings, the gate requires a Trivy schema version,
+image ID metadata, at least one scan result, and complete target/vulnerability
+records; missing or malformed scan output fails closed. The existing
+`npm audit --omit=dev --omit=optional` check in the Dockerfile continues to run
+independently and is not replaced by Trivy.
 
 The workflow pins `aquasecurity/trivy-action` release `v0.36.0` to commit
 `ed142fd0673e97e23eac54620cfb913e5ce36c25`. GitHub reports that release
@@ -128,7 +131,9 @@ empty. A release exception must be reviewed before merge and recorded in the
 pull request and the security tracking issue. Adding an entry requires
 explicit approval from a repository maintainer through the normal protected
 branch pull-request review process. The workflow validates the approval
-metadata but cannot grant approval itself. The record must include:
+metadata but cannot grant approval itself; an `approvedBy` value is
+attestation metadata, not proof of an actual maintainer review. The record
+must include:
 
 1. CVE/GHSA identifier, affected package, severity, and Trivy report link;
 2. why the finding is not exploitable or cannot yet be remediated;

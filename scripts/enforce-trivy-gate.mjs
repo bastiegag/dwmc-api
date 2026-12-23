@@ -12,6 +12,46 @@ if (!reportPath || !exceptionsPath) {
 const report = JSON.parse(await readFile(reportPath, 'utf8'))
 const exceptions = JSON.parse(await readFile(exceptionsPath, 'utf8'))
 
+if (
+    !report ||
+    typeof report !== 'object' ||
+    !Number.isInteger(report.SchemaVersion) ||
+    report.SchemaVersion < 1 ||
+    !report.Metadata ||
+    typeof report.Metadata !== 'object' ||
+    typeof report.Metadata.ImageID !== 'string' ||
+    report.Metadata.ImageID.trim() === '' ||
+    !Array.isArray(report.Results) ||
+    report.Results.length === 0
+) {
+    throw new Error('Trivy report is incomplete or has no scan results')
+}
+
+for (const result of report.Results) {
+    if (
+        !result ||
+        typeof result !== 'object' ||
+        typeof result.Target !== 'string' ||
+        result.Target.trim() === '' ||
+        !Array.isArray(result.Vulnerabilities)
+    ) {
+        throw new Error('Trivy report contains an incomplete scan result')
+    }
+
+    for (const vulnerability of result.Vulnerabilities) {
+        if (
+            !vulnerability ||
+            typeof vulnerability !== 'object' ||
+            ['VulnerabilityID', 'PkgName', 'InstalledVersion', 'Severity'].some(
+                (field) =>
+                    typeof vulnerability[field] !== 'string' || vulnerability[field].trim() === '',
+            )
+        ) {
+            throw new Error('Trivy report contains an incomplete vulnerability')
+        }
+    }
+}
+
 if (!Array.isArray(exceptions)) {
     throw new Error('Trivy exceptions must be a JSON array')
 }
@@ -57,6 +97,11 @@ for (const exception of exceptions) {
     if ([approvedAt, reviewDate, expiresAt].some(Number.isNaN)) {
         throw new Error(`Trivy exception has an invalid date: ${exception.id}`)
     }
+    if (approvedAt > now || reviewDate > now) {
+        throw new Error(
+            `Trivy exception contains a future approval or review date: ${exception.id}`,
+        )
+    }
     if (exception.severity !== 'HIGH' && exception.severity !== 'CRITICAL') {
         throw new Error(`Trivy exception has an invalid severity: ${exception.id}`)
     }
@@ -65,6 +110,9 @@ for (const exception of exceptions) {
     }
     if (reviewDate > expiresAt) {
         throw new Error(`Trivy exception review date is after expiry: ${exception.id}`)
+    }
+    if (reviewDate < approvedAt) {
+        throw new Error(`Trivy exception review date is before approval: ${exception.id}`)
     }
     if (expiresAt <= now) {
         throw new Error(`Trivy exception has expired: ${exception.id}`)
