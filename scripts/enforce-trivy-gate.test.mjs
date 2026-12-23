@@ -13,6 +13,7 @@ const validReport = {
     Results: [
         {
             Target: 'debian 13',
+            Packages: [{ ID: 'libc6' }],
             Vulnerabilities: [
                 {
                     VulnerabilityID: 'CVE-2026-146838',
@@ -39,9 +40,15 @@ const activeException = {
     reviewDate: isoDaysFromNow(-9),
     expiresAt: isoDaysFromNow(10),
     justification: 'Synthetic regression fixture',
+    environment: 'staging',
 }
 
-async function runGate(report, exceptions) {
+async function runGate(
+    report,
+    exceptions,
+    environment = 'staging',
+    expectedImageId = 'sha256:test-image',
+) {
     const directory = await mkdtemp(join(tmpdir(), 'dwmc-trivy-gate-'))
     const reportPath = join(directory, 'report.json')
     const exceptionsPath = join(directory, 'exceptions.json')
@@ -49,15 +56,28 @@ async function runGate(report, exceptions) {
     await writeFile(exceptionsPath, JSON.stringify(exceptions))
 
     try {
-        return spawnSync(process.execPath, [gate, reportPath, exceptionsPath], {
-            encoding: 'utf8',
-        })
+        return spawnSync(
+            process.execPath,
+            [gate, reportPath, exceptionsPath, environment, expectedImageId],
+            { encoding: 'utf8' },
+        )
     } finally {
         await rm(directory, { recursive: true, force: true })
     }
 }
 
 describe('enforce-trivy-gate', () => {
+    it('accepts a genuine zero-vulnerability report with matching image identity', async () => {
+        const result = await runGate(
+            {
+                ...validReport,
+                Results: [{ Target: 'debian 13', Packages: [{ ID: 'libc6' }] }],
+            },
+            [],
+        )
+        assert.equal(result.status, 0)
+    })
+
     it('rejects missing, empty, and incomplete scan results', async () => {
         for (const report of [
             {},
@@ -92,6 +112,19 @@ describe('enforce-trivy-gate', () => {
             { ...activeException, installedVersion: '2.41-12+deb13u5' },
         ])
         assert.notEqual(mismatched.status, 0)
+    })
+
+    it('rejects a report whose image identity differs from the built image', async () => {
+        const result = await runGate(validReport, [], 'staging', 'sha256:other-image')
+        assert.notEqual(result.status, 0)
+    })
+
+    it('allows exceptions only for staging and never for main', async () => {
+        const staging = await runGate(validReport, [activeException], 'staging')
+        assert.equal(staging.status, 0)
+
+        const main = await runGate(validReport, [activeException], 'main')
+        assert.notEqual(main.status, 0)
     })
 
     it('rejects expired exceptions', async () => {

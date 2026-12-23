@@ -119,7 +119,9 @@ deleted-account references, and independence from manual balance edits.
 The image-security job also runs
 `node --test scripts/enforce-trivy-gate.test.mjs`. These regression tests
 reject missing or incomplete Trivy reports, future approval dates, invalid
-exception sequences, non-exact finding matches, and expired exceptions.
+exception sequences, non-exact finding matches, expired exceptions, mismatched
+image IDs, and production use of a staging-only exception. They also verify
+that a genuine Trivy report with scan results but zero vulnerabilities passes.
 
 Rate-limit tests use an injected clock and isolated limiter instances to
 verify exact limits, fixed-window resets, bounded eviction, concurrent

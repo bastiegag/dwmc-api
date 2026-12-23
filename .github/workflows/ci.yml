@@ -168,10 +168,14 @@ jobs:
 
             - name: Enforce image security gate
               if: always()
+              env:
+                  DEPLOYMENT_ENV: ${{ github.event_name == 'pull_request' && github.base_ref || github.ref_name }}
               run: |
                   if [ "${{ steps.trivy.outcome }}" != "success" ]; then
                     echo "Trivy failed to produce a valid scan."
                     exit 1
                   fi
+                  IMAGE_ID=$(cat image-digest.txt)
                   node scripts/enforce-trivy-gate.mjs \
-                    trivy-report.json security/trivy-exceptions.json
+                    trivy-report.json security/trivy-exceptions.json \
+                    "$DEPLOYMENT_ENV" "$IMAGE_ID"

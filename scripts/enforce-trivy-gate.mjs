@@ -2,11 +2,17 @@
 
 import { readFile } from 'node:fs/promises'
 
-const [, , reportPath, exceptionsPath] = process.argv
+const [, , reportPath, exceptionsPath, environment, expectedImageId] = process.argv
 
-if (!reportPath || !exceptionsPath) {
-    console.error('Usage: enforce-trivy-gate.mjs <report.json> <exceptions.json>')
+if (!reportPath || !exceptionsPath || !environment || !expectedImageId) {
+    console.error(
+        'Usage: enforce-trivy-gate.mjs <report.json> <exceptions.json> <environment> <image-id>',
+    )
     process.exit(2)
+}
+
+if (environment !== 'staging' && environment !== 'main') {
+    throw new Error(`Unsupported deployment environment: ${environment}`)
 }
 
 const report = JSON.parse(await readFile(reportPath, 'utf8'))
@@ -26,6 +32,11 @@ if (
 ) {
     throw new Error('Trivy report is incomplete or has no scan results')
 }
+if (report.Metadata.ImageID !== expectedImageId) {
+    throw new Error(
+        `Trivy report image ID ${report.Metadata.ImageID} does not match built image ID ${expectedImageId}`,
+    )
+}
 
 for (const result of report.Results) {
     if (
@@ -33,12 +44,13 @@ for (const result of report.Results) {
         typeof result !== 'object' ||
         typeof result.Target !== 'string' ||
         result.Target.trim() === '' ||
-        !Array.isArray(result.Vulnerabilities)
+        !Array.isArray(result.Packages) ||
+        (result.Vulnerabilities !== undefined && !Array.isArray(result.Vulnerabilities))
     ) {
         throw new Error('Trivy report contains an incomplete scan result')
     }
 
-    for (const vulnerability of result.Vulnerabilities) {
+    for (const vulnerability of result.Vulnerabilities ?? []) {
         if (
             !vulnerability ||
             typeof vulnerability !== 'object' ||
@@ -84,6 +96,7 @@ for (const exception of exceptions) {
         'reviewDate',
         'expiresAt',
         'justification',
+        'environment',
     ]
     for (const field of requiredFields) {
         if (typeof exception[field] !== 'string' || exception[field].trim() === '') {
@@ -104,6 +117,14 @@ for (const exception of exceptions) {
     }
     if (exception.severity !== 'HIGH' && exception.severity !== 'CRITICAL') {
         throw new Error(`Trivy exception has an invalid severity: ${exception.id}`)
+    }
+    if (exception.environment !== 'staging') {
+        throw new Error(`Trivy exceptions are restricted to staging: ${exception.id}`)
+    }
+    if (exception.environment !== environment) {
+        throw new Error(
+            `Trivy exception environment ${exception.environment} does not match ${environment}: ${exception.id}`,
+        )
     }
     if (expiresAt <= approvedAt || expiresAt - approvedAt > 30 * 24 * 60 * 60 * 1000) {
         throw new Error(`Trivy exception exceeds the maximum 30-day duration: ${exception.id}`)

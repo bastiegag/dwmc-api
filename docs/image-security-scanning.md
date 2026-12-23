@@ -21,6 +21,11 @@ records; missing or malformed scan output fails closed. The existing
 `npm audit --omit=dev --omit=optional` check in the Dockerfile continues to run
 independently and is not replaced by Trivy.
 
+Genuine clean Trivy image reports may omit the `Vulnerabilities` property when
+a target has a package inventory and zero findings. The gate accepts that
+shape as a clean result, but still rejects missing `Results`, empty scan
+results, missing targets, and results without package inventory.
+
 The workflow pins `aquasecurity/trivy-action` release `v0.36.0` to commit
 `ed142fd0673e97e23eac54620cfb913e5ce36c25`. GitHub reports that release
 commit as signed and verified, and the upstream release includes the
@@ -40,6 +45,11 @@ upstream checks completed successfully when reviewed on 2026-12-22. The
 workflow does not pass credentials to either dependency. Dependabot updates
 remain enabled in the upstream Trivy Action repository; any future update
 must be reviewed and repinned to a full commit SHA.
+
+The gate receives `staging` for pull requests targeting or pushes to
+`staging`, and `main` for the corresponding production branch. Every active
+exception must declare `environment: "staging"` and is rejected for `main`; a
+staging exception therefore cannot authorize a production release.
 
 The job records the Docker image ID from `docker image inspect` and retains it
 with the JSON Trivy report and image inspection metadata. The image ID is the
@@ -140,7 +150,8 @@ must include:
 3. compensating controls and the owner responsible for remediation;
 4. approval timestamp and a specific expiry date no more than 30 days after
    approval; and
-5. a follow-up issue for the upgrade, base-image refresh, or risk decision.
+5. `environment: "staging"`; and
+6. a follow-up issue for the upgrade, base-image refresh, or risk decision.
 
 Exceptions are narrow to the named finding and image context. They must not
 be implemented as a global Trivy ignore file, broad severity suppression, or
@@ -181,6 +192,7 @@ within 30 days of approval:
 | Field               | Proposed value                                                                         |
 | ------------------- | -------------------------------------------------------------------------------------- |
 | CVE/package/version | `CVE-2026-146838` / `libc6` / `2.41-12+deb13u6`                                        |
+| Environment         | `staging` only; never `main`                                                           |
 | Advisory URL        | [Debian security tracker](https://security-tracker.debian.org/tracker/CVE-2026-146838) |
 | Owner               | Backend maintainers                                                                    |
 | Review date         | 2026-12-22                                                                             |
