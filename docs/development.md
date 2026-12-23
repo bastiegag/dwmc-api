@@ -58,19 +58,20 @@ validation and rollback guidance.
 
 ## Commands
 
-| Command                    | Purpose                                                |
-| -------------------------- | ------------------------------------------------------ |
-| `npm run dev`              | Start the development server with reload               |
-| `npm run validate`         | Run formatting, lint, typecheck, unit tests, and build |
-| `npm run test`             | Run the mocked Vitest suite                            |
-| `npm run test:coverage`    | Run unit tests with coverage                           |
-| `npm run test:integration` | Run guarded PostgreSQL integration tests               |
-| `npm run test:watch`       | Run Vitest in watch mode                               |
-| `npm run db:generate`      | Explicitly generate the Prisma client                  |
-| `npm run db:migrate`       | Create/apply a local development migration             |
-| `npm run db:studio`        | Open Prisma Studio                                     |
-| `npm run db:reset`         | Reset the local development database                   |
-| `npm run db:seed`          | Generate the client and seed development data          |
+| Command                    | Purpose                                                 |
+| -------------------------- | ------------------------------------------------------- |
+| `npm run dev`              | Start the development server with reload                |
+| `npm run validate`         | Run formatting, lint, typecheck, unit tests, and build  |
+| `npm run build:render`     | Build and validate the native Render production runtime |
+| `npm run test`             | Run the mocked Vitest suite                             |
+| `npm run test:coverage`    | Run unit tests with coverage                            |
+| `npm run test:integration` | Run guarded PostgreSQL integration tests                |
+| `npm run test:watch`       | Run Vitest in watch mode                                |
+| `npm run db:generate`      | Explicitly generate the Prisma client                   |
+| `npm run db:migrate`       | Create/apply a local development migration              |
+| `npm run db:studio`        | Open Prisma Studio                                      |
+| `npm run db:reset`         | Reset the local development database                    |
+| `npm run db:seed`          | Generate the client and seed development data           |
 
 Prisma 7 no longer generates the client automatically after migrations.
 Run `npm run db:generate` after changing the schema or applying a migration
