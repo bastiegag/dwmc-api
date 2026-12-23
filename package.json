@@ -17,6 +17,7 @@
         "dev": "tsx watch src/server.ts",
         "prebuild": "npm run db:generate",
         "build": "tsc",
+        "build:render": "node scripts/build-render.mjs",
         "start": "node dist/server.js",
         "prepare": "husky || true",
         "typecheck": "tsc --noEmit",

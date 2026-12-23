@@ -87,6 +87,24 @@ jobs:
                   DATABASE_URL: postgresql://postgres:postgres@localhost:5432/dwmc_api_test?schema=public
               run: npm run test:integration
 
+    native-build:
+        name: Native production build
+        runs-on: ubuntu-latest
+        env:
+            DATABASE_URL: postgresql://127.0.0.1:1/dwmc_build?schema=public
+        steps:
+            - name: Checkout repository
+              uses: actions/checkout@v6
+
+            - name: Setup Node.js
+              uses: actions/setup-node@v6
+              with:
+                  node-version: 24
+                  cache: npm
+
+            - name: Build and validate Render runtime
+              run: npm run build:render
+
     image-security:
         name: Scan final production image
         runs-on: ubuntu-latest

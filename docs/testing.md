@@ -123,6 +123,12 @@ exception sequences, non-exact finding matches, expired exceptions, mismatched
 image IDs, and production use of a staging-only exception. They also verify
 that a genuine Trivy report with scan results but zero vulnerabilities passes.
 
+The `Native production build` job runs `npm run build:render` with Node.js 24.
+It verifies the clean production-only install, Prisma generation, TypeScript
+output, blocking production audit, and absence of `effect`, `mysql2`, `prisma`,
+and `@prisma/config` from the runtime dependency tree. This is a local/build
+artifact check, not proof of a deployed Render staging runtime.
+
 Rate-limit tests use an injected clock and isolated limiter instances to
 verify exact limits, fixed-window resets, bounded eviction, concurrent
 consumption, authenticated-user isolation, and resistance to spoofed
