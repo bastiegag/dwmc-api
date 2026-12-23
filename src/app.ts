@@ -17,6 +17,7 @@ import { summaryRoutes } from './modules/summary/summary.routes.js'
 import { budgetRoutes } from './modules/budgets/budget.routes.js'
 import { budgetSectionRoutes } from './modules/budget-sections/budget-section.routes.js'
 import { profileRoutes } from './modules/profile/profile.routes.js'
+import { rateLimitMiddleware } from './shared/rate-limit/rate-limiter.js'
 
 const app = new Hono<AppBindings>()
 
@@ -39,6 +40,7 @@ app.use(
     }),
 )
 app.use('*', requestLogger)
+app.use('*', rateLimitMiddleware)
 
 // ── Error handler ───────────────────────────────────────────────────────────
 

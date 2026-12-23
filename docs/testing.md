@@ -116,6 +116,15 @@ filter parity with paginated Transaction History, renamed default-category
 metadata, transaction create/edit/delete visibility, cross-user isolation,
 deleted-account references, and independence from manual balance edits.
 
+Rate-limit tests use an injected clock and isolated limiter instances to
+verify exact limits, fixed-window resets, bounded eviction, concurrent
+consumption, authenticated-user isolation, and resistance to spoofed
+forwarding headers. HTTP tests also keep health and readiness probes
+unrestricted and verify the standard 429 response headers and error envelope.
+Do not run load tests or aggressive rate-limit probes against staging; use a
+small controlled request set with synthetic accounts and document deployed
+results separately from local tests.
+
 ## Branch CI and required status checks
 
 The single workflow in `.github/workflows/ci.yml` runs for pull requests

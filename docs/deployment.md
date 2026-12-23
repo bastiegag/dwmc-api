@@ -176,19 +176,28 @@ written to the Git-ignored `src/generated/prisma/` directory.
 
 The runtime requires:
 
-| Variable            | Requirement                                                                                                     |
-| ------------------- | --------------------------------------------------------------------------------------------------------------- |
-| `APP_ORIGIN`        | Exact browser origin allowed by CORS, including scheme and port where applicable.                               |
-| `DATABASE_URL`      | PostgreSQL connection string for the application database. Keep credentials secret and restrict network access. |
-| `SUPABASE_URL`      | Supabase Auth project URL.                                                                                      |
-| `SUPABASE_ANON_KEY` | Supabase publishable anon key; do not substitute a service-role key.                                            |
-| `NODE_ENV`          | Defaults to `development`; explicitly set `production` in deployment.                                           |
-| `PORT`              | Defaults to `3000`; set to the port provided by the selected runtime when required.                             |
+| Variable            | Requirement                                                                                                                                       |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `APP_ORIGIN`        | Exact browser origin allowed by CORS, including scheme and port where applicable.                                                                 |
+| `DATABASE_URL`      | PostgreSQL connection string for the application database. Keep credentials secret and restrict network access.                                   |
+| `SUPABASE_URL`      | Supabase Auth project URL.                                                                                                                        |
+| `SUPABASE_ANON_KEY` | Supabase publishable anon key; do not substitute a service-role key.                                                                              |
+| `NODE_ENV`          | Defaults to `development`; explicitly set `production` in deployment.                                                                             |
+| `PORT`              | Defaults to `3000`; set to the port provided by the selected runtime when required.                                                               |
+| `RATE_LIMIT_*`      | Optional bounded in-process rate-limit window, key capacity, and route-group limits; see [Security Model](security.md#http-controls-and-privacy). |
 
 The application binds to `0.0.0.0`. The deployment edge must provide HTTPS,
 appropriate ingress restrictions, and the exact `APP_ORIGIN` configuration.
 `GET /health` is a process liveness response. `GET /ready` checks PostgreSQL
 connectivity and returns `503` when it is unavailable; both routes are public.
+
+Rate limiting is enforced in the API process. It is intentionally not a
+substitute for Render or edge-level abuse controls: counters reset on process
+restart, and separate instances have independent counters. Do not assume
+`X-Forwarded-For` identifies a client; the application ignores forwarding
+headers unless a future deployment design provides verified proxy metadata.
+Configure and verify any platform-level controls separately as part of
+[issue #2](https://github.com/bastiegag/dwmc-api/issues/2).
 
 ## Release validation and deployment order
 

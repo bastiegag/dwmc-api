@@ -2,6 +2,7 @@ import type { MiddlewareHandler } from 'hono'
 import type { AppBindings } from '../../types/app.js'
 import { supabase } from '../../lib/supabase.js'
 import { AppError } from '../../shared/errors/AppError.js'
+import { enforceAuthenticatedRateLimit } from '../../shared/rate-limit/rate-limiter.js'
 
 /**
  * authMiddleware validates the Supabase access token sent by the frontend in the
@@ -38,5 +39,8 @@ export const authMiddleware: MiddlewareHandler<AppBindings> = async (c, next) =>
         email: user.email ?? undefined,
     })
 
-    await next()
+    const limited = enforceAuthenticatedRateLimit(c, c.get('authUser'))
+    if (limited) return limited
+
+    return next()
 }
