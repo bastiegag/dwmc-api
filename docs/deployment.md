@@ -104,8 +104,23 @@ PostgreSQL integration, and native production build jobs to succeed, confirms
 that the branch tip still equals that SHA, and rejects pull-request runs and
 stale revisions. It then sends `commitId` to the Render API, captures the
 deployment ID, polls to a bounded timeout, verifies the deployed commit, and
-checks `/health` and `/ready` for `200` responses with `{"status":"ok"}` bodies.
+checks `/health` for `{"data":{"status":"ok"}}` and `/ready` for
+`{"data":{"status":"ready","database":"connected"}}`, both with HTTP 200.
 Transient API and smoke-test failures receive bounded retries.
+
+Render polling uses
+`GET /v1/services/{serviceId}/deploys/{deployId}`. The deployment response must
+contain `commit.id`; recognized terminal statuses are `live`,
+`build_failed`, `pre_deploy_failed`, `update_failed`, `canceled`, and
+`deactivated`. The workflow job timeout and request timeout are both bounded.
+
+Deployment creation is intentionally not retried. A timeout, connection reset,
+or server error after the create request may mean Render accepted the deploy.
+Reconcile before retrying by listing the service's recent deploys in the Render
+Dashboard or API, locating the requested commit, and retrieving the candidate
+with the service-scoped deploy endpoint above. If no matching deploy exists
+after provider state is confirmed, dispatch the workflow once again; never
+blindly repeat an ambiguous POST.
 
 Automatic staging deployment is guarded by the repository variable
 `RENDER_GHA_DEPLOY_ENABLED=true`. Leave it unset while Render Auto-Deploy is
@@ -122,6 +137,12 @@ automatic trigger exists. A missing environment secret or variable fails
 before any Render request. Deployment concurrency is serialized per
 environment; an older queued revision fails branch-tip verification instead of
 deploying stale code.
+
+The workflow checks out deployment tooling from the repository default branch
+(`staging`) rather than executing scripts from the revision being deployed.
+GitHub verifies the selected revision and branch tip before any Render request,
+which prevents an untrusted target revision from changing the deployment
+orchestration code.
 
 Render rebuilds the selected commit independently. A successful CI run proves
 the source revision and checks passed, but does not guarantee byte-for-byte

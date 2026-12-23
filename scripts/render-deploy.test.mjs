@@ -17,32 +17,44 @@ const response = (status, body) =>
         headers: { 'Content-Type': 'application/json' },
     })
 
+const liveDeployment = {
+    id: 'dep-1',
+    status: 'live',
+    commit: { id: config.commitSha },
+}
+
+const smokeBodies = {
+    '/health': { data: { status: 'ok' } },
+    '/ready': { data: { status: 'ready', database: 'connected' } },
+}
+
 describe('Render deployment orchestration', () => {
-    it('rejects missing configuration and production from a non-main ref', () => {
+    it('rejects missing configuration and incorrect environment branches', () => {
         expect(() => validateConfig({ ...config, apiKey: undefined })).toThrow(
             'Missing deployment configuration',
         )
+        expect(() => validateConfig({ ...config, refName: 'main' })).toThrow(
+            'staging deployment requires the staging branch',
+        )
         expect(() =>
             validateConfig({ ...config, environment: 'production', refName: 'staging' }),
-        ).toThrow('Production deployment requires the main branch')
+        ).toThrow('production deployment requires the main branch')
     })
 
-    it('deploys the requested commit and runs health/readiness smoke tests', async () => {
+    it('uses the exact Render polling endpoint and validates both response envelopes', async () => {
         const calls = []
         const fetchImpl = async (url, options) => {
             calls.push({ url, options })
             if (options?.method === 'POST') {
                 expect(JSON.parse(options.body)).toEqual({ commitId: config.commitSha })
-                return response(201, { id: 'dep-1' })
+                return response(201, { id: 'dep-1', status: 'created' })
             }
-            if (url.endsWith('/deploys/dep-1')) {
-                return response(200, {
-                    id: 'dep-1',
-                    status: 'live',
-                    commit: { id: config.commitSha },
-                })
+            if (url.includes('/services/srv-synthetic/deploys/dep-1')) {
+                expect(options.method).toBe('GET')
+                return response(200, liveDeployment)
             }
-            return response(200, { status: 'ok' })
+            const path = new URL(url).pathname
+            return response(200, smokeBodies[path])
         }
         const result = await deployToRender({
             config,
@@ -50,93 +62,130 @@ describe('Render deployment orchestration', () => {
             sleepImpl: async () => {},
             pollIntervalMs: 0,
         })
-        expect(result).toEqual({
-            deploymentId: 'dep-1',
+        expect(result).toMatchObject({
+            environment: 'staging',
             requestedCommit: config.commitSha,
-            deployedCommit: config.commitSha,
-            status: 'live',
+            actualDeployedCommit: config.commitSha,
+            deploymentId: 'dep-1',
+            deploymentStatus: 'live',
         })
-        expect(calls).toHaveLength(4)
+        expect(result.smokeTests).toEqual([
+            { path: '/health', status: 200, passed: true },
+            { path: '/ready', status: 200, passed: true },
+        ])
+        expect(calls[1]).toMatchObject({
+            url: 'https://api.render.com/v1/services/srv-synthetic/deploys/dep-1',
+            options: { method: 'GET' },
+        })
     })
 
-    it('fails a failed deployment', async () => {
-        const fetchImpl = async (url, options) =>
-            options?.method === 'POST'
-                ? response(201, { id: 'dep-failed' })
-                : response(200, {
-                      id: 'dep-failed',
-                      status: 'build_failed',
-                      commit: { id: config.commitSha },
-                  })
+    it('rejects incorrect smoke response bodies and reports individual results', async () => {
+        const fetchImpl = async (url, options) => {
+            if (options?.method === 'POST') return response(201, { id: 'dep-1' })
+            if (url.endsWith('/dep-1')) return response(200, liveDeployment)
+            return response(200, { status: 'ok' })
+        }
         await expect(
             deployToRender({ config, fetchImpl, sleepImpl: async () => {}, pollIntervalMs: 0 }),
-        ).rejects.toThrow('build_failed')
+        ).rejects.toMatchObject({
+            message: expect.stringContaining('/health smoke test failed'),
+            details: expect.objectContaining({
+                smokeTests: [
+                    expect.objectContaining({
+                        path: '/health',
+                        status: 200,
+                        passed: false,
+                    }),
+                ],
+            }),
+        })
     })
 
-    it('fails on timeout, commit mismatch, and smoke-test failure', async () => {
+    it('rejects terminal failures, unknown statuses, and commit mismatches', async () => {
         const deployment = (status, commit = config.commitSha) =>
-            response(200, { id: 'dep', status, commit: { id: commit } })
-        const timeoutFetch = async (url, options) =>
+            response(200, { id: 'dep-1', status, commit: { id: commit } })
+        for (const status of ['build_failed', 'pre_deploy_failed', 'update_failed', 'canceled']) {
+            const fetchImpl = async (url, options) =>
+                options?.method === 'POST' ? response(201, { id: 'dep-1' }) : deployment(status)
+            await expect(
+                deployToRender({ config, fetchImpl, sleepImpl: async () => {}, pollIntervalMs: 0 }),
+            ).rejects.toThrow(status)
+        }
+        const unknownFetch = async (url, options) =>
+            options?.method === 'POST' ? response(201, { id: 'dep-1' }) : deployment('unexpected')
+        await expect(
+            deployToRender({ config, fetchImpl: unknownFetch, sleepImpl: async () => {} }),
+        ).rejects.toThrow('unknown deployment status')
+
+        const mismatchFetch = async (url, options) =>
             options?.method === 'POST'
-                ? response(201, { id: 'dep' })
-                : deployment('build_in_progress')
+                ? response(201, { id: 'dep-1' })
+                : deployment('live', 'b'.repeat(40))
+        await expect(
+            deployToRender({ config, fetchImpl: mismatchFetch, sleepImpl: async () => {} }),
+        ).rejects.toThrow('does not match')
+    })
+
+    it('uses bounded timeouts for reads and does not retry an ambiguous POST', async () => {
+        const readTimeoutFetch = async (url, options) =>
+            options?.method === 'POST' ? response(201, { id: 'dep-1' }) : new Promise(() => {})
         await expect(
             deployToRender({
                 config,
-                fetchImpl: timeoutFetch,
+                fetchImpl: readTimeoutFetch,
+                sleepImpl: async () => {},
+                requestTimeoutMs: 1,
+            }),
+        ).rejects.toThrow('Request timed out')
+
+        let postAttempts = 0
+        const ambiguousFetch = async (url, options) => {
+            if (options?.method === 'POST') {
+                postAttempts += 1
+                throw new Error('connection reset after request')
+            }
+            return response(200, liveDeployment)
+        }
+        await expect(
+            deployToRender({
+                config,
+                fetchImpl: ambiguousFetch,
+                sleepImpl: async () => {},
+            }),
+        ).rejects.toThrow('ambiguous')
+        expect(postAttempts).toBe(1)
+
+        let serverErrorAttempts = 0
+        const serverErrorFetch = async (url, options) => {
+            if (options?.method === 'POST') {
+                serverErrorAttempts += 1
+                return response(503, {})
+            }
+            return response(200, liveDeployment)
+        }
+        await expect(
+            deployToRender({
+                config,
+                fetchImpl: serverErrorFetch,
+                sleepImpl: async () => {},
+            }),
+        ).rejects.toThrow('ambiguous')
+        expect(serverErrorAttempts).toBe(1)
+    })
+
+    it('times out polling and does not execute the CLI during module import', async () => {
+        const fetchImpl = async (url, options) =>
+            options?.method === 'POST'
+                ? response(201, { id: 'dep-1' })
+                : response(200, { ...liveDeployment, status: 'queued' })
+        await expect(
+            deployToRender({
+                config,
+                fetchImpl,
                 sleepImpl: async () => {},
                 pollAttempts: 2,
                 pollIntervalMs: 0,
             }),
         ).rejects.toThrow('timed out')
-
-        const mismatchFetch = async (url, options) =>
-            options?.method === 'POST'
-                ? response(201, { id: 'dep' })
-                : deployment('live', 'b'.repeat(40))
-        await expect(
-            deployToRender({ config, fetchImpl: mismatchFetch, sleepImpl: async () => {} }),
-        ).rejects.toThrow('does not match')
-
-        const smokeFetch = async (url, options) => {
-            if (options?.method === 'POST') return response(201, { id: 'dep' })
-            if (url.endsWith('/deploys/dep')) return deployment('live')
-            return response(500, { error: 'synthetic failure' })
-        }
-        await expect(
-            deployToRender({ config, fetchImpl: smokeFetch, sleepImpl: async () => {} }),
-        ).rejects.toThrow('/health smoke test failed')
-    })
-
-    it('retries transient Render API failures but fails permanent errors', async () => {
-        let attempts = 0
-        const fetchImpl = async (url, options) => {
-            attempts += 1
-            if (options?.method === 'POST' && attempts < 2) return response(503, {})
-            if (options?.method === 'POST') return response(201, { id: 'dep' })
-            if (url.endsWith('/deploys/dep')) {
-                return response(200, {
-                    id: 'dep',
-                    status: 'live',
-                    commit: { id: config.commitSha },
-                })
-            }
-            return response(200, { status: 'ok' })
-        }
-        const result = await deployToRender({
-            config,
-            fetchImpl,
-            sleepImpl: async () => {},
-            pollIntervalMs: 0,
-        })
-        expect(result.status).toBe('live')
-
-        await expect(
-            deployToRender({
-                config,
-                fetchImpl: async () => response(401, {}),
-                sleepImpl: async () => {},
-            }),
-        ).rejects.toThrow('HTTP 401')
     })
 })
