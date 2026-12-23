@@ -114,40 +114,28 @@ place a Supabase service-role key, production database credential, or other
 secret in source control, client-visible configuration, or logs. `.env.example`
 contains placeholders; `.env` is local-only.
 
-## Container packaging and Effect advisory
+## Native Render security responsibilities
 
-The production [`Dockerfile`](../Dockerfile) uses separate build,
-production-dependency, and Distroless runtime stages. Prisma generation and
-TypeScript compilation happen in the build stage. The production-dependency
-stage installs with `--omit=dev --omit=optional`, checks the dependency tree,
-and runs the production npm audit without lifecycle scripts. The final
-Distroless image is owned and started by UID 65532 and contains the compiled
-application, generated Prisma client, and runtime dependencies only; it has no
-shell or npm. This excludes Prisma CLI, `@prisma/config`, and Effect from the
-deployed runtime tree.
+Production runs as a native Node.js 24 Render service. The
+[`build:render` script](../scripts/build-render.mjs) performs Prisma
+generation, TypeScript compilation, a clean production-only dependency
+installation, dependency isolation checks, and a blocking production
+`npm audit`. This preserves the absence of `effect`, `mysql2`, Prisma CLI, and
+`@prisma/config` from the runtime dependency tree without claiming that the
+default lockfile advisory is fixed.
 
-This is a packaging mitigation, not a dependency fix or risk acceptance.
-Effect remains in the default lockfile graph through Prisma, and issue #1
-remains open pending a compatible upstream fix or a separately reviewed
-alternative. Keep the production dependency-tree and audit checks in the
-Docker build stage, because npm is intentionally absent from the final image.
-Retain evidence that no credentials or build secrets are present in image
-layers or history.
+Render is responsible for host and runtime patching, TLS termination and
+network policy, service secrets, log access and retention, monitoring, and
+deployment artifact integrity. The application remains responsible for
+environment validation, PostgreSQL TLS settings, authentication and
+authorization, rate limiting, health/readiness, and graceful shutdown.
 
-The final Distroless image is scanned in CI with Trivy for OS and production
-Node dependency vulnerabilities. `HIGH` and `CRITICAL` findings fail the
-security gate unless a narrow, reviewed exception follows the time-bounded
-process in [Production Image Security Scanning](image-security-scanning.md).
-The scan also verifies that `effect`, `prisma`, `@prisma/config`, and `mysql2`
-are absent from the runtime image and that it runs as UID 65532. This is
-distinct from source lockfile auditing: issue #1 remains open for the
-transitive Effect advisory even when the reduced runtime image excludes it.
-
-CI retains the Trivy JSON report, immutable local image identity, and image
-inspection metadata as a 30-day artifact. There is currently no Render
-configuration proving that a deployed image is the exact image scanned by CI;
-see [Deployment](deployment.md) and the documented
-[Render verification gap](image-security-scanning.md#render-verification-gap).
+The former Distroless image and Trivy exception were removed after native
+staging acceptance. The `libc6` finding identified for that historical image
+was not fixed; its image-scanning exception is no longer applicable. Issue #13
+is therefore reconciled as obsolete container-scanning scope, while issue #1
+remains open for the Prisma transitive dependency advisory and issue #2
+retains the remaining deployment-security work.
 
 ## Production verification
 
