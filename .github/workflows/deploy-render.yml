@@ -1,0 +1,148 @@
+name: Deploy Render
+
+on:
+    workflow_run:
+        workflows:
+            - CI
+        types:
+            - completed
+        branches:
+            - staging
+    workflow_dispatch:
+        inputs:
+            environment:
+                description: Deployment environment
+                required: true
+                type: choice
+                options:
+                    - staging
+                    - production
+            revision:
+                description: Full commit SHA validated by CI
+                required: true
+                type: string
+
+permissions:
+    contents: read
+    actions: read
+
+concurrency:
+    group: render-${{ github.event.inputs.environment || 'staging' }}
+    cancel-in-progress: false
+
+jobs:
+    deploy-staging-after-ci:
+        name: Deploy staging after CI
+        if: >-
+            github.event_name == 'workflow_run' &&
+            github.event.workflow_run.event == 'push' &&
+            github.event.workflow_run.head_branch == 'staging' &&
+            github.event.workflow_run.conclusion == 'success' &&
+            vars.RENDER_GHA_DEPLOY_ENABLED == 'true'
+        runs-on: ubuntu-latest
+        environment: staging
+        steps:
+            - name: Checkout validated revision
+              uses: actions/checkout@v6
+              with:
+                  ref: ${{ github.event.workflow_run.head_sha }}
+
+            - name: Verify CI and branch revision
+              env:
+                  GITHUB_TOKEN: ${{ github.token }}
+                  GITHUB_REPOSITORY: ${{ github.repository }}
+                  COMMIT_SHA: ${{ github.event.workflow_run.head_sha }}
+                  DEPLOYMENT_ENV: staging
+                  CI_RUN_ID: ${{ github.event.workflow_run.id }}
+              run: node scripts/verify-ci-run.mjs
+
+            - name: Deploy and smoke-test staging
+              id: deploy
+              env:
+                  RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
+                  RENDER_SERVICE_ID: ${{ vars.RENDER_SERVICE_ID }}
+                  API_BASE_URL: ${{ vars.API_BASE_URL }}
+                  DEPLOYMENT_ENV: staging
+                  COMMIT_SHA: ${{ github.event.workflow_run.head_sha }}
+                  GITHUB_REF_NAME: staging
+              run: |
+                  set -euo pipefail
+                  set +e
+                  result="$(node scripts/render-deploy.mjs 2>&1)"
+                  status=$?
+                  set -e
+                  printf '%s\n' "$result" > deploy-result.json
+                  {
+                    echo '### Render deployment'
+                    echo
+                    echo '```text'
+                    cat deploy-result.json
+                    echo '```'
+                  } >> "$GITHUB_STEP_SUMMARY"
+                  exit "$status"
+
+            - name: Upload deployment result
+              if: always()
+              uses: actions/upload-artifact@v6
+              with:
+                  name: render-staging-deployment-${{ github.run_id }}
+                  retention-days: 14
+                  path: deploy-result.json
+                  if-no-files-found: ignore
+
+    deploy-manual:
+        name: Deploy manually selected revision
+        if: >-
+            github.event_name == 'workflow_dispatch' &&
+            (
+              (inputs.environment == 'staging' && github.ref_name == 'staging') ||
+              (inputs.environment == 'production' && github.ref_name == 'main')
+            )
+        runs-on: ubuntu-latest
+        environment: ${{ inputs.environment }}
+        steps:
+            - name: Checkout validated revision
+              uses: actions/checkout@v6
+              with:
+                  ref: ${{ inputs.revision }}
+
+            - name: Verify CI and branch revision
+              env:
+                  GITHUB_TOKEN: ${{ github.token }}
+                  GITHUB_REPOSITORY: ${{ github.repository }}
+                  COMMIT_SHA: ${{ inputs.revision }}
+                  DEPLOYMENT_ENV: ${{ inputs.environment }}
+              run: node scripts/verify-ci-run.mjs
+
+            - name: Deploy and smoke-test Render
+              env:
+                  RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
+                  RENDER_SERVICE_ID: ${{ vars.RENDER_SERVICE_ID }}
+                  API_BASE_URL: ${{ vars.API_BASE_URL }}
+                  DEPLOYMENT_ENV: ${{ inputs.environment }}
+                  COMMIT_SHA: ${{ inputs.revision }}
+                  GITHUB_REF_NAME: ${{ github.ref_name }}
+              run: |
+                  set -euo pipefail
+                  set +e
+                  result="$(node scripts/render-deploy.mjs 2>&1)"
+                  status=$?
+                  set -e
+                  printf '%s\n' "$result" > deploy-result.json
+                  {
+                    echo '### Render deployment'
+                    echo
+                    echo '```text'
+                    cat deploy-result.json
+                    echo '```'
+                  } >> "$GITHUB_STEP_SUMMARY"
+                  exit "$status"
+
+            - name: Upload deployment result
+              if: always()
+              uses: actions/upload-artifact@v6
+              with:
+                  name: render-${{ inputs.environment }}-deployment-${{ github.run_id }}
+                  retention-days: 14
+                  path: deploy-result.json
+                  if-no-files-found: ignore

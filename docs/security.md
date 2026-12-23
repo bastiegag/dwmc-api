@@ -137,6 +137,14 @@ is therefore reconciled as obsolete container-scanning scope, while issue #1
 remains open for the Prisma transitive dependency advisory and issue #2
 retains the remaining deployment-security work.
 
+GitHub Actions now orchestrates Render deployments without exposing deployment
+credentials to pull-request workflows. The workflow accepts only successful
+push CI runs, verifies required job results and the current branch tip, uses
+environment-scoped credentials, and checks the requested commit after Render
+deployment. Production is manual and restricted to validated `main` commits.
+Render rebuilds the selected commit, so CI does not provide byte-for-byte
+artifact identity; the deployment summary records this limitation.
+
 ## Production verification
 
 Production security requirements are not yet verified. Before exposing a

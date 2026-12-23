@@ -24,10 +24,11 @@ the current infrastructure status, and migration/rollback requirements.
 
 `package.json` currently declares this package as private at version `0.1.0`.
 The planned name `v1.0.0-beta.1` is not a configured publish or deployment
-target. The repository has no release/tag workflow, package publication job, or
-configured Render service/deployment workflow. The native production build is
-defined and locally validated, but no automated hosting deployment is
-configured. Do not treat a successful CI build as a production release.
+target. The repository has no release/tag workflow or package publication job. The
+Render deployment workflow can orchestrate configured services, but GitHub
+Environments and Render credentials remain deployment-owner configuration.
+The native production build is validated before deployment; do not treat a
+successful CI build as a production release by itself.
 
 ## Quality gate
 
@@ -53,8 +54,10 @@ status alone is not proof that either technical requirement is resolved.
 The native Render build performs the blocking production dependency audit and
 runtime dependency-isolation checks. Container image scanning and its
 time-bounded exception process are retired because production no longer uses a
-Docker image. Render deployment review must instead record the exact commit,
-environment, and post-deployment smoke-test evidence.
+Docker image. Render deployment review must record the exact commit, protected
+environment, deployment ID, and post-deployment smoke-test evidence. Production
+deployment is an explicit workflow dispatch from `main`; database migrations
+remain a separate controlled operation.
 
 ## Database Changes
 

@@ -2,10 +2,11 @@
 
 ## Status
 
-The native Node.js 24 Render build is defined by `npm run build:render`. This
-repository does not define a Render service, deployment workflow, hosted
-database, remote migration job, or production secrets. GitHub Actions
-validates code and runs isolated tests; it does not deploy the API.
+The native Node.js 24 Render build is defined by `npm run build:render`. The
+Render deployment workflow is defined in
+[`.github/workflows/deploy-render.yml`](../.github/workflows/deploy-render.yml).
+It does not modify Render configuration: Render remains responsible for
+building, hosting, and running the native application.
 
 `staging` is the GitHub default branch and integration branch; `main` is
 reserved for stable production releases. Native staging acceptance is recorded
@@ -22,9 +23,16 @@ in issue #20, but its URL is intentionally not duplicated here;
 | Production release            | Controlled release from `main`                                        | Planned; no production service or deployment pipeline is configured.                                                |
 | Versioning                    | SemVer, Git tag, and GitHub Release                                   | Planned; there is no release/tag workflow or published release.                                                     |
 
-GitHub deployment records and application deployment environments were not
-present when this document was reviewed. Confirm and record the real frontend,
-API, and Supabase URLs before treating any environment as available.
+The workflow uses the protected GitHub Environments `staging` and
+`production`. Each environment must provide only its own `RENDER_API_KEY`
+secret and `RENDER_SERVICE_ID` and `API_BASE_URL` variables. Following
+[Render API key permissions](https://render.com/docs/api-keys.md#permissions),
+grant the key only Deploys **Run** permission (and Services **Read** only if
+the selected API operations require it). This permits triggering and reading
+deployments but not changing service settings, environment variables,
+databases, or other workspace resources. Render keys are workspace-scoped, so
+the workspace and member role remain additional trust boundaries. Never use a
+personal credential in workflow logs or repository variables.
 
 ## Native Render runtime
 
@@ -88,6 +96,40 @@ These checks are the required manual staging verification for issue #20.
 Local build and test results do not establish that Render uses the native
 runtime or the intended staging services.
 
+### GitHub Actions deployment orchestration
+
+The deployment workflow verifies a successful push-triggered `CI` run for the
+exact 40-character commit SHA before it calls Render. It requires the quality,
+PostgreSQL integration, and native production build jobs to succeed, confirms
+that the branch tip still equals that SHA, and rejects pull-request runs and
+stale revisions. It then sends `commitId` to the Render API, captures the
+deployment ID, polls to a bounded timeout, verifies the deployed commit, and
+checks `/health` and `/ready` for `200` responses with `{"status":"ok"}` bodies.
+Transient API and smoke-test failures receive bounded retries.
+
+Automatic staging deployment is guarded by the repository variable
+`RENDER_GHA_DEPLOY_ENABLED=true`. Leave it unset while Render Auto-Deploy is
+still enabled. For the initial transition, configure the staging environment,
+run the workflow manually against the accepted staging commit, and complete
+the smoke and rollback checks. Then disable Render Auto-Deploy, enable the
+repository variable, and confirm one subsequent push produces only one
+deployment. Do not disable Render Auto-Deploy as part of this code change.
+
+Manual production deployment is available only from `main`, requires a full
+commit SHA, requires a successful push CI run for that exact current `main`
+revision, and targets the protected `production` environment. No production
+automatic trigger exists. A missing environment secret or variable fails
+before any Render request. Deployment concurrency is serialized per
+environment; an older queued revision fails branch-tip verification instead of
+deploying stale code.
+
+Render rebuilds the selected commit independently. A successful CI run proves
+the source revision and checks passed, but does not guarantee byte-for-byte
+identity between the CI build and the Render build. The workflow records the
+requested and deployed commit, deployment ID, result, and smoke-test results
+in the GitHub Actions summary. It does not print credentials or sensitive
+headers.
+
 ### Rollback
 
 If the native service fails startup, health/readiness, TLS, authentication,
@@ -149,8 +191,9 @@ Configure and verify any platform-level controls separately as part of
 
 The intended branch and merge process is documented in
 [Development](development.md#branch-workflow). For each change, require the
-existing quality and PostgreSQL integration checks before merging to
-`staging`. When staging services are configured, validate `/health`,
+existing quality, PostgreSQL integration, and native production build checks
+before merging to `staging`. When staging services are configured, validate
+`/health`,
 `/ready`, authentication, API ownership boundaries, and the frontend's
 representative user flows against the staging Supabase project. No staging
 URLs are currently available, so live pre-production validation cannot yet be
@@ -160,11 +203,11 @@ For a controlled production release, open a reviewed pull request from
 `staging` to `main` and require the same CI checks. Review the release artifact,
 security and dependency findings, frontend/API compatibility, and migration
 plan before merging with **Create a merge commit**. After production hosting is
-approved and configured, deploy the reviewed `main` revision to Render only
-after successful CI. Apply any database migration separately through the
-reviewed migration procedure below; the API runtime must never run migrations
-at startup. Verify health/readiness, authentication, core API flows, logs, and
-monitoring after deployment.
+approved and configured, manually dispatch the Render workflow from `main` for
+the reviewed, successfully validated revision. Apply any database migration
+separately through the reviewed migration procedure below; the API runtime
+must never run migrations at startup. Verify health/readiness, authentication,
+core API flows, logs, and monitoring after deployment.
 
 Once the release process is approved, assign a Semantic Version (SemVer) Git
 tag to the release commit and publish GitHub Release notes. Prerelease tags
