@@ -8,6 +8,7 @@ export type ErrorCode =
     | 'NOT_FOUND'
     | 'VALIDATION_ERROR'
     | 'CONFLICT'
+    | 'RATE_LIMITED'
     | 'INTERNAL_SERVER_ERROR'
 
 export const ErrorCodes: Record<ErrorCode, number> = {
@@ -16,6 +17,7 @@ export const ErrorCodes: Record<ErrorCode, number> = {
     NOT_FOUND: 404,
     VALIDATION_ERROR: 422,
     CONFLICT: 409,
+    RATE_LIMITED: 429,
     INTERNAL_SERVER_ERROR: 500,
 }
 

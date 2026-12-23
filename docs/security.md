@@ -79,12 +79,35 @@ The application currently:
 - applies Hono secure response headers;
 - allows the configured `APP_ORIGIN` via CORS;
 - assigns request IDs and logs method, path, status, and duration;
+- applies bounded, in-process fixed-window rate limits to non-health API
+  traffic, returning the standard `RATE_LIMITED` error envelope with HTTP 429,
+  `Retry-After`, and `X-RateLimit-*` headers;
 - avoids logging request bodies, authorization headers, and query values;
 - returns generic error details for unexpected failures.
 
-HTTPS/TLS termination, network restrictions, rate limiting, log access and
-retention, and monitoring are deployment responsibilities. `GET /health` and
-`GET /ready` are public; readiness reports database connectivity only.
+Rate-limit identities are the verified Supabase user ID after authentication.
+Before authentication, traffic uses one conservative anonymous bucket;
+`X-Forwarded-For`, `CF-Connecting-IP`, and other client-provided forwarding
+headers are ignored because this application has no verified proxy identity
+metadata. This prevents trivial header spoofing at the cost of sharing the
+anonymous quota behind a NAT or proxy. Rate-limit events log only request ID,
+route metadata, identity type, limit, and retry duration.
+
+The default groups are 10 authentication requests, 30 expensive reads, 60
+mutations, and 120 ordinary reads per user per 60-second window. Anonymous
+traffic has a separate 300-request per-window bucket. Values are configurable
+through the `RATE_LIMIT_*` environment variables. `GET /health` and
+`GET /ready` are public and unrestricted; readiness reports database
+connectivity only.
+
+This limiter is bounded by `RATE_LIMIT_MAX_KEYS`, but it is local to one
+application process. Entries and counters are lost on restart, and multiple
+Render instances do not share enforcement. Distributed or edge-level
+protection remains deployment hardening tracked with
+[issue #2](https://github.com/bastiegag/dwmc-api/issues/2).
+
+HTTPS/TLS termination, network restrictions, log access and retention, and
+monitoring remain deployment responsibilities.
 
 Use the Supabase publishable anon key for this backend configuration. Never
 place a Supabase service-role key, production database credential, or other

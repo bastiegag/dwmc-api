@@ -8,6 +8,13 @@ const envSchema = z.object({
     DATABASE_URL: z.string().min(1),
     SUPABASE_URL: z.string().url(),
     SUPABASE_ANON_KEY: z.string().min(1),
+    RATE_LIMIT_WINDOW_SECONDS: z.coerce.number().int().positive().default(60),
+    RATE_LIMIT_MAX_KEYS: z.coerce.number().int().positive().default(10_000),
+    RATE_LIMIT_AUTH_PER_MINUTE: z.coerce.number().int().positive().default(10),
+    RATE_LIMIT_EXPENSIVE_PER_MINUTE: z.coerce.number().int().positive().default(30),
+    RATE_LIMIT_MUTATION_PER_MINUTE: z.coerce.number().int().positive().default(60),
+    RATE_LIMIT_READ_PER_MINUTE: z.coerce.number().int().positive().default(120),
+    RATE_LIMIT_ANONYMOUS_PER_MINUTE: z.coerce.number().int().positive().default(300),
 })
 
 const parsed = envSchema.safeParse(process.env)
