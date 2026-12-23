@@ -14,6 +14,26 @@ findings, including unfixed findings. Any such finding fails the job. The
 existing `npm audit --omit=dev --omit=optional` check in the Dockerfile
 continues to run independently and is not replaced by Trivy.
 
+The workflow pins `aquasecurity/trivy-action` release `v0.36.0` to commit
+`ed142fd0673e97e23eac54620cfb913e5ce36c25`. GitHub reports that release
+commit as signed and verified, and the upstream release includes the
+configuration used here (`image-ref`, JSON output, `HIGH,CRITICAL` severity,
+`ignore-unfixed: false`, and `exit-code: 1`). The previous `v0.33.1` reference
+is intentionally not used because the CI environment could not resolve it.
+
+The action's composite dependencies are also pinned by the upstream action:
+
+- `aquasecurity/setup-trivy@3fb12ec12f41e471780db15c232d5dd185dcb514`
+  (`v0.2.6`) installs the scanner;
+- `actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae` (`v5.0.5`) caches
+  the vulnerability database.
+
+GitHub reports both dependency commits as signed and verified, and their
+upstream checks completed successfully when reviewed on 2026-12-22. The
+workflow does not pass credentials to either dependency. Dependabot updates
+remain enabled in the upstream Trivy Action repository; any future update
+must be reviewed and repinned to a full commit SHA.
+
 The job records the Docker image ID from `docker image inspect` and retains it
 with the JSON Trivy report and image inspection metadata. The image ID is the
 immutable content identity of the exact locally loaded image that Trivy
