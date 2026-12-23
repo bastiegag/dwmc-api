@@ -10,9 +10,13 @@ production-dependency stages.
 
 Trivy scans the loaded image for operating-system and installed Node.js
 dependency vulnerabilities. The scan includes both `HIGH` and `CRITICAL`
-findings, including unfixed findings. Any such finding fails the job. The
-existing `npm audit --omit=dev --omit=optional` check in the Dockerfile
-continues to run independently and is not replaced by Trivy.
+findings, including unfixed findings. The complete JSON report is always
+retained. The repository's
+[`security/trivy-exceptions.json`](../security/trivy-exceptions.json) file is
+then checked by [`scripts/enforce-trivy-gate.mjs`](../scripts/enforce-trivy-gate.mjs):
+every HIGH or CRITICAL finding must match an exact, active exception or the job
+fails. The existing `npm audit --omit=dev --omit=optional` check in the
+Dockerfile continues to run independently and is not replaced by Trivy.
 
 The workflow pins `aquasecurity/trivy-action` release `v0.36.0` to commit
 `ed142fd0673e97e23eac54620cfb913e5ce36c25`. GitHub reports that release
@@ -50,7 +54,8 @@ The runtime assertions passed: the image ran as UID 65532 and did not contain
 `effect`, `prisma`, `@prisma/config`, or `mysql2`. Trivy 0.69.0 scanned Debian
 13.8 and the Node.js dependency manifest. The Node.js target was clean, but
 the Debian base reported one **HIGH**, unfixed `CVE-2026-146838` in `libc6`
-(`2.41-12+deb13u6`). The configured gate correctly returned exit code 1.
+(`2.41-12+deb13u6`). With the exception list empty, the
+`enforce-trivy-gate.mjs` security gate correctly returned exit code 1.
 
 This is a release blocker, not an approved exception. The image must receive
 an updated base image or a reviewed exception with an owner and expiry before
@@ -118,23 +123,71 @@ pass.
 
 ## Exceptions and remediation
 
-The default policy has no implicit allowlist. A release exception must be
-reviewed before merge and recorded in the pull request and the security
-tracking issue. The record must include:
+The default policy has no implicit allowlist; the committed exception list is
+empty. A release exception must be reviewed before merge and recorded in the
+pull request and the security tracking issue. Adding an entry requires
+explicit approval from a repository maintainer through the normal protected
+branch pull-request review process. The workflow validates the approval
+metadata but cannot grant approval itself. The record must include:
 
 1. CVE/GHSA identifier, affected package, severity, and Trivy report link;
 2. why the finding is not exploitable or cannot yet be remediated;
 3. compensating controls and the owner responsible for remediation;
-4. a specific expiry date no more than 30 days after approval; and
+4. approval timestamp and a specific expiry date no more than 30 days after
+   approval; and
 5. a follow-up issue for the upgrade, base-image refresh, or risk decision.
 
 Exceptions are narrow to the named finding and image context. They must not
 be implemented as a global Trivy ignore file, broad severity suppression, or
-unbounded `continue-on-error`. An expired exception fails the release gate.
+unbounded `continue-on-error`. An expired exception, malformed exception,
+duplicate exception, or unmatched HIGH/CRITICAL finding fails the release
+gate. The complete Trivy report still contains an excepted finding.
 Issue [#1](https://github.com/bastiegag/dwmc-api/issues/1) remains the tracking
 location for the transitive Effect advisory; issue
 [#2](https://github.com/bastiegag/dwmc-api/issues/2) tracks broader deployment
 hardening.
+
+### Proposed CVE-2026-146838 exception
+
+The current image has one exact finding: `CVE-2026-146838` in Debian package
+`libc6` version `2.41-12+deb13u6`. This is a proposal, not an active
+exception; no entry has been added to the committed exception list.
+
+Authoritative Debian and glibc advisories describe a buffer overflow when
+`wcrtomb` or `wcsrtombs` process CP1255 input while sizing output with
+`MB_CUR_MAX`. CP1255 is used only by the `yi_US` locale; CP1258 is not
+supported by any locale. Debian marks the current Trixie security package
+vulnerable and has no Trixie fix available yet. Upstream identifies a stable
+glibc fix for the 2.41 line, but the Distroless Debian 13 image currently
+contains the vulnerable package.
+
+The DWMC runtime does not set `LANG` or `LC_ALL`, contains no locale data
+directories, and defaults Node's ICU locale to `en-US`. Production source does
+not call the affected native conversion functions; its locale-related input
+is an application string field, and JavaScript string processing uses Node
+and ICU rather than glibc's CP1255 converter. The reachable exposure is
+therefore low for the current image, but not zero: native Node or a future
+dependency could invoke glibc conversion behavior, and the base image remains
+vulnerable.
+
+If a maintainer approves an exception, use these exact values and an expiry
+within 30 days of approval:
+
+| Field               | Proposed value                                                                         |
+| ------------------- | -------------------------------------------------------------------------------------- |
+| CVE/package/version | `CVE-2026-146838` / `libc6` / `2.41-12+deb13u6`                                        |
+| Advisory URL        | [Debian security tracker](https://security-tracker.debian.org/tracker/CVE-2026-146838) |
+| Owner               | Backend maintainers                                                                    |
+| Review date         | 2026-12-22                                                                             |
+| Expiration          | Set by the approving maintainer, no later than 2027-01-21                              |
+| Removal condition   | Remove the exact entry and rebuild/scan when a patched Distroless image is available   |
+
+The upstream references are the
+[glibc security advisory](https://sourceware.org/git/?p=glibc.git;a=blob_plain;f=advisories/GLIBC-SA-2026-0036)
+and [Debian bug #1157142](https://bugs.debian.org/cgi-bin/bugreport.cgi?bug=1157142).
+When the fixed Distroless image becomes available, remove the exception before
+or as part of the image update; the full scan must then pass without relying
+on the exception.
 
 ## Render verification gap
 

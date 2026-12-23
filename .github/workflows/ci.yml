@@ -148,7 +148,7 @@ jobs:
                   output: trivy-report.json
                   severity: HIGH,CRITICAL
                   ignore-unfixed: false
-                  exit-code: '1'
+                  exit-code: '0'
                   scanners: vuln
 
             - name: Upload image scan reports
@@ -164,7 +164,11 @@ jobs:
                       image-digest.txt
 
             - name: Enforce image security gate
-              if: steps.trivy.outcome == 'failure'
+              if: always()
               run: |
-                  echo "Trivy reported unapproved HIGH or CRITICAL vulnerabilities."
-                  exit 1
+                  if [ "${{ steps.trivy.outcome }}" != "success" ]; then
+                    echo "Trivy failed to produce a valid scan."
+                    exit 1
+                  fi
+                  node scripts/enforce-trivy-gate.mjs \
+                    trivy-report.json security/trivy-exceptions.json
