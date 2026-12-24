@@ -40,6 +40,25 @@ is unexploitable follows from the absence of an identified application call
 path. Keep issue #1 open pending a compatible upstream fix or a separately
 verified and formally dispositioned deployment boundary.
 
+The hosted migration workflow audits the complete lockfile dependency tree
+before any migration credential is injected and fails closed on any audit
+finding. The migration runner currently resolves `prisma@7.10.1`,
+`@prisma/config@7.10.1`, `effect@3.20.0`, and `mysql2@3.24.4`; a fresh full
+`npm audit` reports four High advisory package records, including the tracked
+Effect finding and the mysql2 SQL-injection advisory
+[GHSA-f763-mv98-7rv9](https://github.com/advisories/GHSA-f763-mv98-7rv9).
+`npm audit --omit=dev` does not remove these findings, while omitting optional
+dependencies excludes the Prisma CLI needed to run migrations and is not an
+acceptable audit for this workflow. No finding is suppressed or overridden.
+The installed versions are `effect@3.20.0` (advisory range through `3.22.0`)
+and `mysql2@3.24.4` (advisory range through `3.24.6`). The audit suggests
+`prisma@8.0.1` as a fix, which is a major upgrade from the pinned Prisma 7
+runner and has not been adopted or compatibility-tested here. Resolve the
+dependency advisories, including the coordination tracked in
+[issue #1](https://github.com/bastiegag/dwmc-api/issues/1), through reviewed
+dependency work before making the credential-bearing migration job
+operational.
+
 ## Authentication and authorization
 
 Supabase Auth issues bearer tokens. The API validates each token with

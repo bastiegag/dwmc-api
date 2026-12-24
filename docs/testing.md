@@ -102,6 +102,15 @@ committed default-account backfill against legacy account rows in an isolated
 schema, checking that existing values and references remain untouched and that
 new IDs and names avoid collisions.
 
+Migration workflow unit tests exercise environment/branch/SHA configuration,
+verified TLS and database identity checks, pending SQL allowlisting,
+failed/divergent histories, no-op applied histories, sanitized reports, and
+execution/post-execution verification with synthetic fixtures. The guarded
+PostgreSQL suite performs read-only identity and migration-history inspection
+against only `dwmc_api_test`. These checks do not use hosted credentials or
+establish live staging/production safety; the workflow's full dependency audit
+currently blocks its credential-bearing job.
+
 The HTTP cross-user isolation regression uses the same guarded PostgreSQL
 database and deterministic two-user token fixtures. It exercises the Hono
 application boundary with real persistence; it does not contact Supabase or a

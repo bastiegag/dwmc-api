@@ -13,15 +13,15 @@ reserved for stable production releases. Native staging acceptance is recorded
 in issue #20, but its URL is intentionally not duplicated here;
 `http://localhost:3000` is local development only.
 
-| Capability                    | Intended strategy                                                     | Status                                                                                                              |
-| ----------------------------- | --------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
-| Frontend development branches | Vercel Preview deployments                                            | Planned in the companion `dwmc-client`; no verified Preview URL.                                                    |
-| Frontend staging              | Automatic deployment from `staging`                                   | Planned in the companion frontend; no verified staging URL.                                                         |
-| Backend staging               | Native Node.js 24 Render deploy after successful CI                   | Native staging accepted; manual GitHub Actions deployment succeeded; automatic deployment verification is pending.  |
-| Supabase                      | Separate staging and future production projects                       | Planned; no environment projects or URLs were verified.                                                             |
-| Database migrations           | Explicit, reviewed operation separate from backend runtime deployment | The procedure and least-privilege roles are documented below; no remote migration runner or database is configured. |
-| Production release            | Controlled release from `main`                                        | Planned; no production service or deployment pipeline is configured.                                                |
-| Versioning                    | SemVer, Git tag, and GitHub Release                                   | Planned; there is no release/tag workflow or published release.                                                     |
+| Capability                    | Intended strategy                                                  | Status                                                                                                             |
+| ----------------------------- | ------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------ |
+| Frontend development branches | Vercel Preview deployments                                         | Planned in the companion `dwmc-client`; no verified Preview URL.                                                   |
+| Frontend staging              | Automatic deployment from `staging`                                | Planned in the companion frontend; no verified staging URL.                                                        |
+| Backend staging               | Native Node.js 24 Render deploy after successful CI                | Native staging accepted; manual GitHub Actions deployment succeeded; automatic deployment verification is pending. |
+| Supabase                      | Separate staging and future production projects                    | Planned; no environment projects or URLs were verified.                                                            |
+| Database migrations           | Manual GitHub Actions workflow, separate from CI and Render deploy | Workflow implemented; no GitHub migration Environment or live migration has been configured or verified.           |
+| Production release            | Controlled release from `main`                                     | Planned; no production service or deployment pipeline is configured.                                               |
+| Versioning                    | SemVer, Git tag, and GitHub Release                                | Planned; there is no release/tag workflow or published release.                                                    |
 
 The workflow uses the protected GitHub Environments `staging` and
 `production`. Each environment must provide only its own `RENDER_API_KEY`
@@ -72,23 +72,22 @@ documented `RATE_LIMIT_*` settings where non-default limits are required.
 for the target environment. The web process must use the least-privilege
 runtime database role, never the migration role.
 
-### Native staging migration and verification
+### Hosted database migration workflow
 
-Before the first native staging start, use the separately approved migration
-runner and staging migrator credentials to apply forward migrations. Do not run
-`prisma migrate dev`, `prisma db push`, or `prisma migrate reset` against
-staging:
+The manual GitHub Actions workflow
+[`.github/workflows/migrate-database.yml`](../.github/workflows/migrate-database.yml)
+is the planned hosted migration path. It is separate from the Render deploy,
+requires an exact successful push-CI SHA, uses distinct protected GitHub
+Environments, validates database identity and verified TLS, and applies only
+migrations allowed by its conservative SQL gate. Its current full dependency
+audit and the existing migration history both block hosted execution; no
+staging or production migration has been run. Do not substitute a shell command
+or local credential for the workflow.
 
-```bash
-DATABASE_URL='postgresql://...dwmc_migrator...&schema=dwmc&sslmode=verify-full&sslrootcert=...' \
-  npm ci
-npm exec prisma migrate deploy
-```
-
-Keep the migration URL out of shell history and logs. Verify migration status,
-TLS certificate/hostname validation, schema grants, and that the runtime role
-cannot access `_prisma_migrations` before starting the web service. Then deploy
-the selected commit to Render staging with the commands above and verify:
+Before a future approved staging migration and native service start, configure
+the staging GitHub Environment, resolve the blockers, verify database grants,
+and confirm the runtime role cannot access `_prisma_migrations`. Then deploy
+the selected commit to Render staging and verify:
 
 1. `/health` and `/ready` responses and logs;
 2. graceful termination by restarting the service and confirming a clean
@@ -101,6 +100,10 @@ the selected commit to Render staging with the commands above and verify:
 These checks are the required manual staging verification for issue #20.
 Local build and test results do not establish that Render uses the native
 runtime or the intended staging services.
+
+See [Database](database.md#controlled-hosted-migration-workflow) for the
+environment-specific variables/secrets, operator approvals, migration safety
+gates, recovery limits, and production restrictions.
 
 ### GitHub Actions deployment orchestration
 
