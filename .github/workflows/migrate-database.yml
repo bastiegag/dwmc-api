@@ -1,0 +1,132 @@
+name: Database migrations
+
+on:
+    workflow_dispatch:
+        inputs:
+            target_environment:
+                description: Environment to migrate
+                required: true
+                type: choice
+                options:
+                    - staging
+                    - production
+            source_commit_sha:
+                description: Exact full SHA of the authorized branch tip with successful push CI
+                required: true
+                type: string
+
+concurrency:
+    group: database-migrations-${{ inputs.target_environment }}
+    cancel-in-progress: false
+
+permissions:
+    contents: read
+
+jobs:
+    validate:
+        name: Validate selected revision and migration tooling
+        runs-on: ubuntu-24.04
+        permissions:
+            contents: read
+            actions: read
+        steps:
+            - name: Reject unauthorized dispatch selections
+              env:
+                  TARGET_ENVIRONMENT: ${{ inputs.target_environment }}
+                  SOURCE_COMMIT_SHA: ${{ inputs.source_commit_sha }}
+              run: |
+                  if [[ "$GITHUB_EVENT_NAME" != "workflow_dispatch" ]]; then
+                    echo "Only manual workflow dispatch is permitted."
+                    exit 1
+                  fi
+                  case "$TARGET_ENVIRONMENT:$GITHUB_REF_NAME" in
+                    staging:staging|production:main) ;;
+                    *)
+                      echo "The selected environment is not authorized for this branch."
+                      exit 1
+                      ;;
+                  esac
+                  if [[ ! "$SOURCE_COMMIT_SHA" =~ ^[0-9a-fA-F]{40}$ ]]; then
+                    echo "Provide a full 40-character commit SHA."
+                    exit 1
+                  fi
+            - name: Check out workflow revision
+              uses: actions/checkout@v4
+              with:
+                  ref: ${{ github.sha }}
+                  persist-credentials: false
+            - name: Set up Node.js
+              uses: actions/setup-node@v4
+              with:
+                  node-version: 24
+                  cache: npm
+            - name: Verify exact successful push CI run
+              env:
+                  GITHUB_TOKEN: ${{ github.token }}
+                  COMMIT_SHA: ${{ inputs.source_commit_sha }}
+                  DEPLOYMENT_ENV: ${{ inputs.target_environment }}
+              run: node scripts/verify-ci-run.mjs
+            - name: Install locked dependencies
+              run: npm ci
+            - name: Block on the complete migration tooling audit
+              run: npm audit
+            - name: Report preflight failure before credentials
+              if: failure()
+              env:
+                  DEPLOYMENT_ENV: ${{ inputs.target_environment }}
+                  DEPLOYMENT_SOURCE_SHA: ${{ inputs.source_commit_sha }}
+              run: node scripts/write-migration-preflight-report.mjs
+
+    migrate:
+        name: Apply and verify database migrations
+        needs: validate
+        runs-on: ubuntu-24.04
+        environment:
+            name: ${{ inputs.target_environment }}
+        permissions:
+            contents: read
+            actions: read
+        steps:
+            - name: Check out the validated source commit
+              uses: actions/checkout@v4
+              with:
+                  ref: ${{ inputs.source_commit_sha }}
+                  persist-credentials: false
+            - name: Set up Node.js
+              uses: actions/setup-node@v4
+              with:
+                  node-version: 24
+                  cache: npm
+            - name: Install locked dependencies
+              run: npm ci
+            - name: Block on the complete migration tooling audit
+              run: npm audit
+            - name: Generate Prisma Client without database credentials
+              env:
+                  DATABASE_URL: postgresql://migration-build:synthetic@127.0.0.1:5432/dwmc_build?schema=dwmc
+              run: npm run db:generate
+            - name: Reverify the exact branch tip immediately before migration
+              env:
+                  GITHUB_TOKEN: ${{ github.token }}
+                  COMMIT_SHA: ${{ inputs.source_commit_sha }}
+                  DEPLOYMENT_ENV: ${{ inputs.target_environment }}
+              run: node scripts/verify-ci-run.mjs
+            - name: Verify target and execute the migration workflow
+              id: migrate
+              env:
+                  DEPLOYMENT_ENV: ${{ inputs.target_environment }}
+                  DEPLOYMENT_SOURCE_SHA: ${{ inputs.source_commit_sha }}
+                  DEPLOYMENT_SOURCE_BRANCH: ${{ github.ref_name }}
+                  MIGRATION_ENVIRONMENT: ${{ vars.MIGRATION_ENVIRONMENT }}
+                  MIGRATION_EXPECTED_DB_HOST: ${{ vars.MIGRATION_EXPECTED_DB_HOST }}
+                  MIGRATION_EXPECTED_DB_NAME: ${{ vars.MIGRATION_EXPECTED_DB_NAME }}
+                  MIGRATION_EXPECTED_PROJECT_REF: ${{ vars.MIGRATION_EXPECTED_PROJECT_REF }}
+                  MIGRATION_DATABASE_URL: ${{ secrets.MIGRATION_DATABASE_URL }}
+                  MIGRATION_CA_CERT: ${{ secrets.MIGRATION_CA_CERT }}
+              run: ./node_modules/.bin/tsx src/migration-workflow/cli.ts
+            - name: Report failure before the migration runner
+              if: failure() && steps.migrate.outcome != 'failure'
+              env:
+                  DEPLOYMENT_ENV: ${{ inputs.target_environment }}
+                  DEPLOYMENT_SOURCE_SHA: ${{ inputs.source_commit_sha }}
+              run: node scripts/write-migration-preflight-report.mjs

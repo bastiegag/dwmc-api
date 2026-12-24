@@ -51,6 +51,14 @@ deployment security requirements (recreated from
 [legacy #62](https://github.com/bastiegag/dwmc-api-legacy/issues/62)). Issue
 status alone is not proof that either technical requirement is resolved.
 
+Hosted database changes use the separate manual workflow documented in
+[Database](database.md#controlled-hosted-migration-workflow). Do not couple
+migrations to the Render deployment or the future release workflow in
+[issue #24](https://github.com/bastiegag/dwmc-api/issues/24) until migration
+acceptance, credentials, approvals, backups, and failure recovery are reviewed.
+The current migration dependency audit and existing baseline migrations prevent
+hosted execution; successful CI is not evidence that a database migration ran.
+
 The native Render build performs the blocking production dependency audit and
 runtime dependency-isolation checks. Container image scanning and its
 time-bounded exception process are retired because production no longer uses a

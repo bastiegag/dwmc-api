@@ -191,3 +191,237 @@ per-profile unique constraint, then backfills existing profiles with a zero
 balance, collision-safe account ID, and the first available `Main account`
 name. It does not modify existing account records or transaction references.
 CI validates code only; it does not apply migrations to deployed databases.
+
+## Controlled hosted migration workflow
+
+`.github/workflows/migrate-database.yml` is a separate, `workflow_dispatch`-
+only operation; it is not called by CI or the Render deployment workflow.
+It implements the automated preparation for
+[issue #23](https://github.com/bastiegag/dwmc-api/issues/23); staging and
+production acceptance remain incomplete.
+Select `staging` only from the current `staging` branch and `production` only
+from `main`, and provide the exact 40-character commit SHA. Before making the
+environment job eligible, the workflow verifies that this SHA is the current
+authorized branch tip and has a successful push-triggered `CI` run with all
+three existing required jobs successful. A second verification and a full
+`npm audit` run occur before the migration command receives database
+credentials. The current audit findings block the credential-bearing job.
+
+Configure separate protected GitHub Environments named `staging` and
+`production`. Restrict each environment to its corresponding permanent branch;
+configure required reviewers and prevent self-review for production. Do not
+dispatch production until its database, backup/restore process, project
+identity, Environment protection, credentials, and approval ownership have
+been provisioned and independently reviewed.
+The workflow grants only `contents: read` and `actions: read` where the CI
+evidence lookup requires it; it grants no repository write or OIDC permission.
+Migration secrets are mapped only to the final runner step after the audit,
+commit checks, dependency installation, and Prisma Client generation succeed.
+They are not made available to CI or Render application deployment jobs.
+
+Each Environment requires these non-secret variables:
+
+| Variable                         | Required value                                                     |
+| -------------------------------- | ------------------------------------------------------------------ |
+| `MIGRATION_ENVIRONMENT`          | Exactly `staging` or `production`, matching the GitHub Environment |
+| `MIGRATION_EXPECTED_DB_HOST`     | Exact TLS hostname for that environment's Supabase Session Pooler  |
+| `MIGRATION_EXPECTED_DB_NAME`     | Exact PostgreSQL database name, normally `postgres`                |
+| `MIGRATION_EXPECTED_PROJECT_REF` | Exact Supabase project reference for that environment              |
+
+Each Environment separately requires these secrets:
+
+| Secret                   | Required value                                                                                   |
+| ------------------------ | ------------------------------------------------------------------------------------------------ |
+| `MIGRATION_DATABASE_URL` | Dedicated `dwmc_migrator.<PROJECT_REF>` Session Pooler URL, `schema=dwmc`, `sslmode=verify-full` |
+| `MIGRATION_CA_CERT`      | PostgreSQL root CA certificate in PEM format                                                     |
+
+Use the Supabase **Session Pooler** connection on port `5432`, not the
+transaction pooler. Configure the migration role as the dedicated
+`dwmc_migrator.<PROJECT_REF>` login for that environment and keep its schema
+grants separate from the application `dwmc_runtime` role. Configure the root
+certificate from the selected database provider; never use a system-wide
+trust-all setting or disable hostname verification.
+
+Do not use transaction pooling, `dwmc_runtime`, a shared staging/production
+project, `sslmode=require`, a client certificate/key, or a URL-supplied schema
+override. The runner configures its two PostgreSQL clients independently. Its
+Node `pg` adapter receives `sslmode=verify-full` and the CA through
+`sslrootcert`; the pinned `pg-connection-string` parser loads that CA and
+leaves Node TLS certificate and hostname verification enabled. The Prisma
+7.10.1 migration engine uses its own native TLS parser: it does not implement
+the `sslrootcert`/`sslmode=verify-full` semantics used by libpq, so the CLI
+receives the CA as `sslcert`, requires TLS with `sslmode=require`, and enables
+certificate validation with `sslaccept=strict`. Its pinned source loads
+`sslcert` as a trusted root and configures native TLS to reject invalid
+certificates; the pinned `postgres-native-tls` connector supplies the database
+host to native TLS, which uses it for certificate hostname validation. This is
+verified against Prisma Engines
+[v7.10.1's URL parser](https://github.com/prisma/prisma-engines/blob/7.10.1/quaint/src/connector/postgres/url.rs)
+and
+[native connector](https://github.com/prisma/prisma-engines/blob/7.10.1/quaint/src/connector/postgres/native/mod.rs),
+the pinned
+[postgres-native-tls source](https://github.com/prisma/rust-postgres/blob/278641fa1a08b7e7d35841342ab4426c5b063d9a/postgres-native-tls/src/lib.rs),
+and [native-tls 0.2.14 documentation](https://docs.rs/native-tls/0.2.14/native_tls/struct.TlsConnector.html).
+Do not pass `sslmode=require` as the operator-supplied URL setting: the
+CLI-specific mapping adds it only after the input has passed the strict
+`sslmode=verify-full` configuration check.
+
+The runner also checks the connected database name, `dwmc` schema,
+`dwmc_migrator` role, and negotiated TLS state before inspecting migration
+history. These are source-level and local configuration checks, not a live
+staging/production TLS handshake. It checks the Supabase project reference in
+the environment-specific pooler username and configured TLS hostname;
+PostgreSQL does not expose a generic independently queryable Supabase project
+ID, so this is not a Supabase Management API verification. Review the
+Environment values and connection-string project reference independently
+before approval.
+
+The runner rejects missing or altered migration history, unknown or checksum-
+divergent applied migrations, failed or rolled-back migration entries,
+out-of-order history, and pending SQL outside a deliberately narrow allowlist
+of new enum types and nullable `ADD COLUMN` statements. It does not infer
+whether a migration is performant or semantically safe, and an allowlisted
+statement can still fail due to locks, dependencies, or data volume. Destructive,
+data-changing, procedural, index, constraint, table-creation, and otherwise
+ambiguous SQL requires a separate reviewed operator procedure. The current
+`20260702000000_initial` and
+`20261211120000_add_protected_default_account` migrations are not eligible for
+hosted deployment: the former is a fresh-database baseline with data changes,
+and the latter contains procedural/backfill and index operations. Do not
+whitelist them, edit migration history, or use this workflow to baseline an
+existing database.
+
+The runner also blocks a missing or empty successful migration baseline. Prisma
+`migrate status` and `migrate deploy` do not detect live schema drift, manual
+changes outside migration history, or whether provider-managed objects match
+the Prisma schema. The history checks are not a schema-diff or drift detector;
+require a separately reviewed schema reconciliation before using a hosted
+database whose schema may have changed outside committed migrations.
+
+The runner is pinned to Prisma CLI `7.10.1`. Its status handling accepts only
+the observed CLI contract: an up-to-date success, or exit code 1 with the
+exact expected unapplied migration identifiers and normal deploy guidance.
+An arbitrary error containing “pending” is not evidence that the database is
+merely behind; divergent, failed, and otherwise unexpected output stops the
+workflow.
+
+Immediately after status preflight, the runner rechecks database identity and
+the complete migration-history snapshot and refuses to deploy if either
+changed. This narrows, but cannot make atomic, the interval between preflight
+and Prisma's deployment process. Prisma's own advisory lock serializes
+`migrate deploy` processes; it does not prevent an independent actor from
+changing the database in the remaining interval. Keep migration credentials
+exclusive to the reviewed workflow, prohibit concurrent manual migration
+processes, and treat any detected history change or lock timeout as a stop
+condition.
+
+#### Fresh hosted database initialization and baseline
+
+A new hosted database with no successful Prisma migration history is
+intentionally rejected. It requires a separate, explicitly reviewed
+initialization/baseline procedure before it can be managed by this workflow:
+
+1. Prepare a dedicated change and operator runbook naming the exact database,
+   project reference, source commit, migration files, and responsible
+   approver. Review every migration's full SQL and expected data effects.
+2. Rehearse the initialization on a disposable PostgreSQL database, including
+   the resulting schema, constraints, indexes, enum types, grants, and any
+   data/backfill assumptions. The current committed initial migrations do not
+   pass this workflow's pending-SQL gate and are not approved for automatic
+   hosted execution.
+3. Have an authorized operator use the separately approved, environment-
+   isolated procedure to apply or baseline the reviewed schema. For an
+   existing schema, record a migration as applied only after independently
+   proving that its complete schema and data effects already exist and that
+   its checksum matches the reviewed commit. Never use `migrate resolve` as a
+   shortcut for an unverified or partially applied migration.
+4. Independently verify the final schema, migration checksums/history,
+   database identity, role grants, and TLS before enabling routine workflow
+   dispatch. Record the commit, migration identifiers, evidence, and reviewer
+   approval.
+
+This is not an instruction to run the workflow against an empty database.
+The initialization/baseline procedure is not implemented or performed by this
+repository workflow, and no hosted initialization has been verified.
+
+Before dispatch, the operator must confirm a recent successful database backup
+with the required retention, verify that a restore was tested against an
+isolated disposable database, and confirm a recovery owner and required access.
+Also confirm compatible application code and an approved forward migration.
+The operator/reviewer must confirm the exact SHA and successful CI run, branch
+and target environment, migration diff and expected lock/compatibility impact,
+environment-specific project reference, backup timestamp/retention, and the
+named recovery owner. Production dispatch additionally requires the protected
+production Environment's reviewer approval; do not rely on a workflow input or
+a successful staging run as production authorization.
+GitHub Actions serializes runs separately by environment with cancellation
+disabled. Prisma's PostgreSQL advisory migration lock remains enabled (Prisma
+documents a fixed 10-second lock-acquisition timeout in its
+[advisory locking guidance](https://www.prisma.io/docs/orm/v7/prisma-migrate/workflows/development-and-production#advisory-locking));
+a lock timeout or
+partial failure is a stop condition, not a retry signal. Never cancel an
+in-progress migration to start another. The workflow never runs `migrate dev`,
+`migrate reset`, `db push`, `migrate resolve`, or reverse SQL.
+
+### Staging acceptance and recovery
+
+For manual staging acceptance, first provision a dedicated synthetic staging
+project/database and `dwmc_migrator` role; establish the protected staging
+GitHub Environment and all four variables and two secrets above; verify
+project-reference and TLS-hostname values independently; and rehearse backup
+restore to an isolated disposable database. After the dependency and migration
+history/safety blockers below are resolved, dispatch from `staging` with the
+full current CI-validated SHA. Review the workflow's sanitized report and
+confirm the exact commit, database identity, TLS, before/after history, and
+applied IDs before separately deploying compatible application code. Use
+synthetic data only. Record manual evidence; a local test or mocked runner does
+not satisfy staging acceptance.
+
+For production, provision the dedicated Supabase project, database role,
+backup/restore and recovery ownership first. Configure a branch-restricted
+`production` GitHub Environment with required reviewers and prevent self-review.
+Do not dispatch until a production deployment and migration plan, approvals,
+rollback ownership, exact main CI revision, compatibility, and restore
+procedure have passed separate release review.
+
+An automatic SQL rollback is not supported. If an execution fails, do not
+cancel or rerun it, edit or resolve the failed history entry, or apply reverse
+SQL. Preserve the database, use the report to identify the stage, and have an
+authorized operator inspect `_prisma_migrations` and provider logs privately.
+Determine whether the migration committed atomically, partially applied, or
+left a failed history record. Restore from the verified backup only under the
+approved recovery procedure; otherwise prepare a separately reviewed forward
+repair and record the resulting history before any retry.
+
+Use an expand-contract sequence for schema changes: add backward-compatible
+nullable fields or new structures first; deploy application code that can read
+both old and new representations; backfill data through a separately reviewed,
+bounded, observable procedure; switch writes and verify; then remove obsolete
+columns/constraints only in a later reviewed change after all old application
+revisions are retired. The current allowlist does not automate backfills,
+constraints, indexes, table creation, or destructive contraction steps.
+Migrations that run before application deployment must remain compatible with
+the currently deployed application, and the next application revision must
+remain compatible with the expanded schema. Coordinate migration and app
+release sequencing with the controlled release work in
+[issue #24](https://github.com/bastiegag/dwmc-api/issues/24); the workflow does
+not itself deploy or roll back the application.
+
+The GitHub Actions summary records the environment, validated source SHA,
+applied/pending migration identifiers before and after, database/TLS identity
+verification, and final status without printing the connection URL, CA, raw
+Prisma output, or database error details. On failure, preserve the database,
+review the sanitized report, investigate privately with the appropriate
+operator, and use a separately reviewed forward fix or recovery procedure.
+Never automatically mark a failed migration applied or undo SQL.
+Failures before the runner starts emit a separate sanitized preflight report
+that labels database status, identity, and TLS as not queried or verified.
+
+The workflow implementation and its local/mocked tests do not establish
+hosted Environment configuration, deployed TLS, or a successful staging
+migration. Staging remains unverified until maintainers configure the protected
+Environment, resolve the blocking dependency audit and migration-history/safety
+blockers, and record an approved live run. Coordinate migration ordering with
+the future controlled release workflow in
+[issue #24](https://github.com/bastiegag/dwmc-api/issues/24); production
+provisioning and live approval remain separate requirements.
