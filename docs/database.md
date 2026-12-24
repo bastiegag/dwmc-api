@@ -425,3 +425,15 @@ blockers, and record an approved live run. Coordinate migration ordering with
 the future controlled release workflow in
 [issue #24](https://github.com/bastiegag/dwmc-api/issues/24); production
 provisioning and live approval remain separate requirements.
+
+Successful runs are named `Migrate <environment> at <full source SHA>` so
+release tooling can identify the selected source without treating a run ID or
+manual confirmation as proof. The recorded negative staging run
+[#51658616162](https://github.com/bastiegag/dwmc-api/actions/runs/51658616162)
+passed revision/CI and locked-install validation, then failed the complete
+dependency audit on the known advisories before the migration job started.
+Its sanitized preflight report succeeded and GitHub skipped the entire
+migration job; no migration credentials were used and no SQL ran. This is a
+successful audit-gate negative test, not a successful workflow or evidence of
+live Supabase TLS, database identity, migration history, or migration
+execution. Staging migration acceptance remains outstanding.

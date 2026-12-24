@@ -1,4 +1,5 @@
 name: Database migrations
+run-name: Migrate ${{ inputs.target_environment }} at ${{ inputs.source_commit_sha }}
 
 on:
     workflow_dispatch:

@@ -20,8 +20,8 @@ in issue #20, but its URL is intentionally not duplicated here;
 | Backend staging               | Native Node.js 24 Render deploy after successful CI                | Native staging accepted; manual GitHub Actions deployment succeeded; automatic deployment verification is pending. |
 | Supabase                      | Separate staging and future production projects                    | Planned; no environment projects or URLs were verified.                                                            |
 | Database migrations           | Manual GitHub Actions workflow, separate from CI and Render deploy | Workflow implemented; no GitHub migration Environment or live migration has been configured or verified.           |
-| Production release            | Controlled release from `main`                                     | Planned; no production service or deployment pipeline is configured.                                               |
-| Versioning                    | SemVer, Git tag, and GitHub Release                                | Planned; there is no release/tag workflow or published release.                                                    |
+| Production release            | Controlled release from `main`                                     | Read-only release preview implemented; production service and complete gated release pipeline are not configured.  |
+| Versioning                    | SemVer, Git tag, and GitHub Release                                | Preview validates a candidate only; no tag, release, or package publication has been created.                      |
 
 The workflow uses the protected GitHub Environments `staging` and
 `production`. Each environment must provide only its own `RENDER_API_KEY`
@@ -157,6 +157,15 @@ before any Render request. Deployment concurrency is serialized per
 environment; an older queued revision fails branch-tip verification instead of
 deploying stale code.
 
+The read-only release preview in
+[`release-preview.yml`](../.github/workflows/release-preview.yml) does not gate
+this independent manual production dispatch. The dispatch currently enforces
+its own exact-main-CI and deployment checks, but not the release-preview,
+staging-acceptance, issue, or migration prerequisites. Until all production
+deployment paths enforce the same reviewed prerequisites, this remains an
+explicit production release blocker; a successful preview is not a control on
+the Render workflow.
+
 The workflow checks out deployment tooling from the repository default branch
 (`staging`) rather than executing scripts from the revision being deployed.
 GitHub verifies the selected revision and branch tip before any Render request,
@@ -239,21 +248,23 @@ representative user flows against the staging Supabase project. No staging
 URLs are currently available, so live pre-production validation cannot yet be
 performed.
 
-For a controlled production release, open a reviewed pull request from
-`staging` to `main` and require the same CI checks. Review the release artifact,
-security and dependency findings, frontend/API compatibility, and migration
-plan before merging with **Create a merge commit**. After production hosting is
-approved and configured, manually dispatch the Render workflow from `main` for
-the reviewed, successfully validated revision. Apply any database migration
-separately through the reviewed migration procedure below; the API runtime
-must never run migrations at startup. Verify health/readiness, authentication,
-core API flows, logs, and monitoring after deployment.
+For the controlled release preview, the reviewed `staging` → `main` PR
+establishes the intentional `package.json` version change. After merge, use
+the exact current `main` merge SHA for the preview; it can differ from both the
+staging head and the PR validation SHA, and must have its own successful push
+CI run. The preview verifies the source version and proposes a release-note
+range, but creates no tag or release. The full procedure and production
+prerequisites are in [Development and Releases](RELEASING.md).
 
-Once the release process is approved, assign a Semantic Version (SemVer) Git
-tag to the release commit and publish GitHub Release notes. Prerelease tags
-such as `v1.0.0-beta.1` require explicit release approval. There is currently
-no release/tag automation, configured Render deployment, or published
-release.
+Production remains blocked pending protected Environment approval, isolated
+services and credentials, accepted migration/TLS evidence and recovery,
+verification of the exact Render commit, health/readiness and application
+smoke tests, deployment concurrency and ambiguous-outcome handling, and a
+reviewed rollback procedure. Keep database migrations separate from Render
+deployment; the API runtime must never run migrations at startup. Publish a
+SemVer tag and GitHub Release notes only at the reviewed release point after
+these prerequisites are satisfied. Do not treat a green build or generated
+preview as a release.
 
 ## Database and migrations
 
