@@ -244,14 +244,37 @@ trust-all setting or disable hostname verification.
 
 Do not use transaction pooling, `dwmc_runtime`, a shared staging/production
 project, `sslmode=require`, a client certificate/key, or a URL-supplied schema
-override. The runner binds the configured CA file and verifies the hostname
-through PostgreSQL TLS, then checks the connected database name, `dwmc`
-schema, `dwmc_migrator` role, and TLS state before inspecting migration
-history. It checks the Supabase project reference in the environment-specific
-pooler username and the configured TLS hostname; PostgreSQL does not expose a
-generic independently queryable Supabase project ID, so this is not a
-Supabase Management API verification. Review the Environment values and
-connection-string project reference independently before approval.
+override. The runner configures its two PostgreSQL clients independently. Its
+Node `pg` adapter receives `sslmode=verify-full` and the CA through
+`sslrootcert`; the pinned `pg-connection-string` parser loads that CA and
+leaves Node TLS certificate and hostname verification enabled. The Prisma
+7.10.1 migration engine uses its own native TLS parser: it does not implement
+the `sslrootcert`/`sslmode=verify-full` semantics used by libpq, so the CLI
+receives the CA as `sslcert`, requires TLS with `sslmode=require`, and enables
+certificate validation with `sslaccept=strict`. Its pinned source loads
+`sslcert` as a trusted root and configures native TLS to reject invalid
+certificates; the pinned `postgres-native-tls` connector supplies the database
+host to native TLS, which uses it for certificate hostname validation. This is
+verified against Prisma Engines
+[v7.10.1's URL parser](https://github.com/prisma/prisma-engines/blob/7.10.1/quaint/src/connector/postgres/url.rs)
+and
+[native connector](https://github.com/prisma/prisma-engines/blob/7.10.1/quaint/src/connector/postgres/native/mod.rs),
+the pinned
+[postgres-native-tls source](https://github.com/prisma/rust-postgres/blob/278641fa1a08b7e7d35841342ab4426c5b063d9a/postgres-native-tls/src/lib.rs),
+and [native-tls 0.2.14 documentation](https://docs.rs/native-tls/0.2.14/native_tls/struct.TlsConnector.html).
+Do not pass `sslmode=require` as the operator-supplied URL setting: the
+CLI-specific mapping adds it only after the input has passed the strict
+`sslmode=verify-full` configuration check.
+
+The runner also checks the connected database name, `dwmc` schema,
+`dwmc_migrator` role, and negotiated TLS state before inspecting migration
+history. These are source-level and local configuration checks, not a live
+staging/production TLS handshake. It checks the Supabase project reference in
+the environment-specific pooler username and configured TLS hostname;
+PostgreSQL does not expose a generic independently queryable Supabase project
+ID, so this is not a Supabase Management API verification. Review the
+Environment values and connection-string project reference independently
+before approval.
 
 The runner rejects missing or altered migration history, unknown or checksum-
 divergent applied migrations, failed or rolled-back migration entries,
@@ -274,6 +297,52 @@ changes outside migration history, or whether provider-managed objects match
 the Prisma schema. The history checks are not a schema-diff or drift detector;
 require a separately reviewed schema reconciliation before using a hosted
 database whose schema may have changed outside committed migrations.
+
+The runner is pinned to Prisma CLI `7.10.1`. Its status handling accepts only
+the observed CLI contract: an up-to-date success, or exit code 1 with the
+exact expected unapplied migration identifiers and normal deploy guidance.
+An arbitrary error containing “pending” is not evidence that the database is
+merely behind; divergent, failed, and otherwise unexpected output stops the
+workflow.
+
+Immediately after status preflight, the runner rechecks database identity and
+the complete migration-history snapshot and refuses to deploy if either
+changed. This narrows, but cannot make atomic, the interval between preflight
+and Prisma's deployment process. Prisma's own advisory lock serializes
+`migrate deploy` processes; it does not prevent an independent actor from
+changing the database in the remaining interval. Keep migration credentials
+exclusive to the reviewed workflow, prohibit concurrent manual migration
+processes, and treat any detected history change or lock timeout as a stop
+condition.
+
+#### Fresh hosted database initialization and baseline
+
+A new hosted database with no successful Prisma migration history is
+intentionally rejected. It requires a separate, explicitly reviewed
+initialization/baseline procedure before it can be managed by this workflow:
+
+1. Prepare a dedicated change and operator runbook naming the exact database,
+   project reference, source commit, migration files, and responsible
+   approver. Review every migration's full SQL and expected data effects.
+2. Rehearse the initialization on a disposable PostgreSQL database, including
+   the resulting schema, constraints, indexes, enum types, grants, and any
+   data/backfill assumptions. The current committed initial migrations do not
+   pass this workflow's pending-SQL gate and are not approved for automatic
+   hosted execution.
+3. Have an authorized operator use the separately approved, environment-
+   isolated procedure to apply or baseline the reviewed schema. For an
+   existing schema, record a migration as applied only after independently
+   proving that its complete schema and data effects already exist and that
+   its checksum matches the reviewed commit. Never use `migrate resolve` as a
+   shortcut for an unverified or partially applied migration.
+4. Independently verify the final schema, migration checksums/history,
+   database identity, role grants, and TLS before enabling routine workflow
+   dispatch. Record the commit, migration identifiers, evidence, and reviewer
+   approval.
+
+This is not an instruction to run the workflow against an empty database.
+The initialization/baseline procedure is not implemented or performed by this
+repository workflow, and no hosted initialization has been verified.
 
 Before dispatch, the operator must confirm a recent successful database backup
 with the required retention, verify that a restore was tested against an

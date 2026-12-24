@@ -50,14 +50,21 @@ Effect finding and the mysql2 SQL-injection advisory
 `npm audit --omit=dev` does not remove these findings, while omitting optional
 dependencies excludes the Prisma CLI needed to run migrations and is not an
 acceptable audit for this workflow. No finding is suppressed or overridden.
-The installed versions are `effect@3.20.0` (advisory range through `3.22.0`)
-and `mysql2@3.24.4` (advisory range through `3.24.6`). The audit suggests
-`prisma@8.0.1` as a fix, which is a major upgrade from the pinned Prisma 7
-runner and has not been adopted or compatibility-tested here. Resolve the
-dependency advisories, including the coordination tracked in
-[issue #1](https://github.com/bastiegag/dwmc-api/issues/1), through reviewed
-dependency work before making the credential-bearing migration job
-operational.
+The npm registry currently lists `7.10.1` as the latest stable Prisma 7
+release for `prisma`, `@prisma/client`, and `@prisma/adapter-pg`. That release
+pins `effect@3.20.0` through `@prisma/config@7.10.1` and `mysql2@3.24.4`
+directly. The Effect advisory affects versions through `3.22.0` and is fixed
+in `3.22.1`; the mysql2 advisory affects versions through `3.24.6` and is
+fixed in `3.25.0`. Neither patched leaf version is selected by the latest
+stable Prisma 7 dependency tree. The fresh audit reports four High package
+records across those two advisories and zero Critical findings. npm offers
+`prisma@8.0.1` as a remediation, which is a major upgrade and is not compatible
+with the instruction to keep this migration runner on Prisma 7. No compatible
+patched Prisma 7 release was available in this registry check; no downgrade,
+override, suppression, or Prisma 8 upgrade has been applied. The complete
+audit therefore remains a blocking gate before the migration workflow can
+receive database credentials. Track upstream status and the required
+revalidation in [issue #1](https://github.com/bastiegag/dwmc-api/issues/1).
 
 ## Authentication and authorization
 

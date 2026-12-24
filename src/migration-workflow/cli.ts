@@ -59,16 +59,38 @@ const migrationConfigurationFromEnvironment = async (
     })
 }
 
-const prepareDatabaseUrl = async (
+export const createMigrationConnectionUrls = (
     configuration: MigrationConfiguration,
-): Promise<{ databaseUrl: string; directory: string }> => {
+    caFile: string,
+): { adapterDatabaseUrl: string; cliDatabaseUrl: string } => {
+    const adapterUrl = new URL(configuration.databaseUrl)
+    adapterUrl.searchParams.set('sslrootcert', caFile)
+
+    const cliUrl = new URL(configuration.databaseUrl)
+    cliUrl.searchParams.set('sslmode', 'require')
+    cliUrl.searchParams.set('sslcert', caFile)
+    cliUrl.searchParams.set('sslaccept', 'strict')
+    return {
+        adapterDatabaseUrl: adapterUrl.toString(),
+        cliDatabaseUrl: cliUrl.toString(),
+    }
+}
+
+const prepareDatabaseUrls = async (
+    configuration: MigrationConfiguration,
+): Promise<{
+    adapterDatabaseUrl: string
+    cliDatabaseUrl: string
+    directory: string
+}> => {
     const directory = await mkdtemp(join(tmpdir(), 'dwmc-database-migration-'))
     try {
         const caFile = join(directory, 'postgres-ca.pem')
         await writeFile(caFile, configuration.caCertificate, { mode: 0o600 })
-        const databaseUrl = new URL(configuration.databaseUrl)
-        databaseUrl.searchParams.set('sslrootcert', caFile)
-        return { databaseUrl: databaseUrl.toString(), directory }
+        return {
+            ...createMigrationConnectionUrls(configuration, caFile),
+            directory,
+        }
     } catch {
         await rm(directory, { recursive: true, force: true })
         throw new MigrationWorkflowError(
@@ -140,9 +162,9 @@ export const main = async (environment = process.env): Promise<void> => {
                 'The checked-out migration files could not be read.',
             )
         }
-        const prepared = await prepareDatabaseUrl(configuration)
+        const prepared = await prepareDatabaseUrls(configuration)
         certificateDirectory = prepared.directory
-        const prisma = createPrismaClient(prepared.databaseUrl)
+        const prisma = createPrismaClient(prepared.adapterDatabaseUrl)
         try {
             await prisma.$connect()
         } catch {
@@ -157,7 +179,7 @@ export const main = async (environment = process.env): Promise<void> => {
             configuration,
             migrations,
             connect: async () => createMigrationDatabase(prisma),
-            runPrismaCommand: createPrismaCommandRunner(prepared.databaseUrl),
+            runPrismaCommand: createPrismaCommandRunner(prepared.cliDatabaseUrl),
             onProgress: (nextProgress) => {
                 progress = nextProgress
             },

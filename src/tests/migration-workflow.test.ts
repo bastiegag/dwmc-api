@@ -10,7 +10,9 @@ import {
     validateMigrationConfiguration,
     type MigrationConfigurationInput,
     type MigrationFile,
+    type MigrationRecord,
 } from '../migration-workflow/migration-safety.js'
+import { createMigrationConnectionUrls } from '../migration-workflow/cli.js'
 import { runMigrationWorkflow } from '../migration-workflow/runner.js'
 
 const sourceCommitSha = 'a'.repeat(40)
@@ -55,7 +57,39 @@ const identity = {
     tlsEnabled: true,
 }
 
+const prismaStatusResult = (migrations: MigrationFile[], pending: string[]) => ({
+    exitCode: pending.length === 0 ? 0 : 1,
+    stdout: [
+        'Datasource "db": PostgreSQL database "postgres", schema "dwmc" at "db.example.test:5432"',
+        `${migrations.length} migration${migrations.length === 1 ? '' : 's'} found in prisma/migrations`,
+        ...(pending.length === 0
+            ? ['Database schema is up to date!']
+            : [
+                  `Following migration${pending.length === 1 ? '' : 's'} have not yet been applied:`,
+                  ...pending,
+                  'To apply migrations in development run prisma migrate dev.',
+                  'To apply migrations in production run prisma migrate deploy.',
+              ]),
+    ].join('\n'),
+    stderr: '',
+})
+
 describe('database migration configuration', () => {
+    it('configures verified TLS independently for the adapter and pinned Prisma CLI', () => {
+        const urls = createMigrationConnectionUrls(getConfiguration(), '/private/ca.pem')
+        const adapterUrl = new URL(urls.adapterDatabaseUrl)
+        const cliUrl = new URL(urls.cliDatabaseUrl)
+
+        expect(adapterUrl.searchParams.get('sslmode')).toBe('verify-full')
+        expect(adapterUrl.searchParams.get('sslrootcert')).toBe('/private/ca.pem')
+        expect(adapterUrl.searchParams.has('sslcert')).toBe(false)
+        expect(cliUrl.searchParams.get('sslmode')).toBe('require')
+        expect(cliUrl.searchParams.get('sslcert')).toBe('/private/ca.pem')
+        expect(cliUrl.searchParams.get('sslaccept')).toBe('strict')
+        expect(cliUrl.searchParams.has('sslrootcert')).toBe(false)
+        expect(cliUrl.searchParams.get('schema')).toBe('dwmc')
+    })
+
     it.each([
         [{ databaseUrl: undefined }, 'missing_configuration'],
         [{ caCertificate: undefined }, 'missing_configuration'],
@@ -249,6 +283,28 @@ describe('migration history and SQL safety', () => {
             ),
         ).toEqual({ applied: [safeMigration.name], pending: [] })
     })
+
+    it('does not reapply the pending SQL safety gate to checksum-verified applied history', () => {
+        const historicalMigration = {
+            ...baselineMigration,
+            sql: 'DROP TABLE "Account";',
+            checksum: checksumMigrationSql('DROP TABLE "Account";'),
+        }
+        expect(
+            analyzeMigrationHistory(
+                [historicalMigration],
+                [
+                    {
+                        migrationName: historicalMigration.name,
+                        checksum: historicalMigration.checksum,
+                        finishedAt: new Date(),
+                        rolledBackAt: null,
+                        startedAt: new Date(),
+                    },
+                ],
+            ),
+        ).toEqual({ applied: [historicalMigration.name], pending: [] })
+    })
 })
 
 describe('migration execution', () => {
@@ -269,6 +325,7 @@ describe('migration execution', () => {
                 startedAt: new Date(),
             },
         ]
+        const migrations = [baselineMigration, safeMigration]
         const runPrismaCommand = vi.fn(async (command: 'status' | 'deploy') => {
             if (command === 'deploy') {
                 records.push({
@@ -279,18 +336,16 @@ describe('migration execution', () => {
                     startedAt: new Date(),
                 })
             }
-            if (command === 'status' && records.length === 0) {
-                return {
-                    exitCode: 1,
-                    stdout: 'One migration has not yet been applied.',
-                    stderr: '',
-                }
-            }
-            return { exitCode: 0, stdout: '', stderr: '' }
+            return prismaStatusResult(
+                migrations,
+                records.some(({ migrationName }) => migrationName === safeMigration.name)
+                    ? []
+                    : [safeMigration.name],
+            )
         })
         const report = await runMigrationWorkflow({
             configuration: config,
-            migrations: [baselineMigration, safeMigration],
+            migrations,
             connect: async () => ({
                 readIdentity: async () => identity,
                 readMigrationHistory: async () => records,
@@ -323,11 +378,9 @@ describe('migration execution', () => {
             rolledBackAt: null,
             startedAt: new Date(),
         }
-        const runPrismaCommand = vi.fn(async (_command: 'status' | 'deploy') => ({
-            exitCode: 0,
-            stdout: '',
-            stderr: '',
-        }))
+        const runPrismaCommand = vi.fn(async (_command: 'status' | 'deploy') =>
+            prismaStatusResult([safeMigration], []),
+        )
         const report = await runMigrationWorkflow({
             configuration: config,
             migrations: [safeMigration],
@@ -346,6 +399,144 @@ describe('migration execution', () => {
             'status',
             'deploy',
             'status',
+        ])
+    })
+
+    it('rejects generic status errors that merely mention pending migrations', async () => {
+        const config = getConfiguration()
+        const runPrismaCommand = vi.fn(async () => ({
+            exitCode: 1,
+            stdout: 'Migration status failed while checking pending database state.',
+            stderr: '',
+        }))
+        await expect(
+            runMigrationWorkflow({
+                configuration: config,
+                migrations: [baselineMigration, safeMigration],
+                connect: async () => ({
+                    readIdentity: async () => identity,
+                    readMigrationHistory: async () => [
+                        {
+                            migrationName: baselineMigration.name,
+                            checksum: baselineMigration.checksum,
+                            finishedAt: new Date(),
+                            rolledBackAt: null,
+                            startedAt: new Date(),
+                        },
+                    ],
+                    disconnect: async () => undefined,
+                }),
+                runPrismaCommand,
+            }),
+        ).rejects.toThrowError(expect.objectContaining({ code: 'migration_status_failed' }))
+        expect(runPrismaCommand).toHaveBeenCalledTimes(1)
+        expect(runPrismaCommand).toHaveBeenCalledWith('status')
+    })
+
+    it('does not start deployment when database history changes after status preflight', async () => {
+        const config = getConfiguration()
+        const baselineRecord = {
+            migrationName: baselineMigration.name,
+            checksum: baselineMigration.checksum,
+            finishedAt: new Date(),
+            rolledBackAt: null,
+            startedAt: new Date(),
+        }
+        const safeRecord = {
+            migrationName: safeMigration.name,
+            checksum: safeMigration.checksum,
+            finishedAt: new Date(),
+            rolledBackAt: null,
+            startedAt: new Date(),
+        }
+        let historyReads = 0
+        const runPrismaCommand = vi.fn(async () =>
+            prismaStatusResult([baselineMigration, safeMigration], [safeMigration.name]),
+        )
+        await expect(
+            runMigrationWorkflow({
+                configuration: config,
+                migrations: [baselineMigration, safeMigration],
+                connect: async () => ({
+                    readIdentity: async () => identity,
+                    readMigrationHistory: async () => {
+                        historyReads += 1
+                        return historyReads === 1 ? [baselineRecord] : [baselineRecord, safeRecord]
+                    },
+                    disconnect: async () => undefined,
+                }),
+                runPrismaCommand,
+            }),
+        ).rejects.toThrowError(expect.objectContaining({ code: 'migration_preflight_changed' }))
+        expect(runPrismaCommand).toHaveBeenCalledTimes(1)
+        expect(runPrismaCommand).toHaveBeenCalledWith('status')
+    })
+
+    it('reports verified migration IDs after a deployment partially applies then fails', async () => {
+        const config = getConfiguration()
+        const laterMigration: MigrationFile = {
+            name: '20270102000000_add_account_note',
+            sql: 'ALTER TABLE "Account" ADD COLUMN "note" TEXT;',
+            checksum: checksumMigrationSql('ALTER TABLE "Account" ADD COLUMN "note" TEXT;'),
+        }
+        const records: MigrationRecord[] = [
+            {
+                migrationName: baselineMigration.name,
+                checksum: baselineMigration.checksum,
+                finishedAt: new Date(),
+                rolledBackAt: null,
+                startedAt: new Date(),
+            },
+        ]
+        const migrations = [baselineMigration, safeMigration, laterMigration]
+        const runPrismaCommand = vi.fn(async (command: 'status' | 'deploy') => {
+            if (command === 'deploy') {
+                records.push(
+                    {
+                        migrationName: safeMigration.name,
+                        checksum: safeMigration.checksum,
+                        finishedAt: new Date(),
+                        rolledBackAt: null,
+                        startedAt: new Date(),
+                    },
+                    {
+                        migrationName: laterMigration.name,
+                        checksum: laterMigration.checksum,
+                        finishedAt: null,
+                        rolledBackAt: null,
+                        startedAt: new Date(),
+                    },
+                )
+                return {
+                    exitCode: 1,
+                    stdout: '',
+                    stderr: 'Migration failed.',
+                }
+            }
+            return prismaStatusResult(migrations, [safeMigration.name, laterMigration.name])
+        })
+        const onProgress = vi.fn()
+
+        await expect(
+            runMigrationWorkflow({
+                configuration: config,
+                migrations,
+                connect: async () => ({
+                    readIdentity: async () => identity,
+                    readMigrationHistory: async () => records,
+                    disconnect: async () => undefined,
+                }),
+                runPrismaCommand,
+                onProgress,
+            }),
+        ).rejects.toThrowError(expect.objectContaining({ code: 'unsafe_migration_history' }))
+
+        const progress = onProgress.mock.calls.at(-1)?.[0]
+        expect(progress?.appliedMigrations).toEqual([safeMigration.name])
+        expect(progress?.after).toBeUndefined()
+        expect(runPrismaCommand.mock.calls.map(([command]) => command)).toEqual([
+            'status',
+            'deploy',
         ])
     })
 
