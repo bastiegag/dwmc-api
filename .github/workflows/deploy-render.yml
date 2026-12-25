@@ -44,7 +44,7 @@ jobs:
         environment: staging
         steps:
             - name: Checkout trusted deployment tooling
-              uses: actions/checkout@v6
+              uses: actions/checkout@v7
               with:
                   ref: ${{ github.event.repository.default_branch }}
 
@@ -84,7 +84,7 @@ jobs:
 
             - name: Upload deployment result
               if: always()
-              uses: actions/upload-artifact@v6
+              uses: actions/upload-artifact@v7
               with:
                   name: render-staging-deployment-${{ github.run_id }}
                   retention-days: 14
@@ -104,7 +104,7 @@ jobs:
         environment: ${{ inputs.environment }}
         steps:
             - name: Checkout trusted deployment tooling
-              uses: actions/checkout@v6
+              uses: actions/checkout@v7
               with:
                   ref: ${{ github.event.repository.default_branch }}
 
@@ -142,7 +142,7 @@ jobs:
 
             - name: Upload deployment result
               if: always()
-              uses: actions/upload-artifact@v6
+              uses: actions/upload-artifact@v7
               with:
                   name: render-${{ inputs.environment }}-deployment-${{ github.run_id }}
                   retention-days: 14
