@@ -87,12 +87,14 @@ Before any production release, complete and review all of the following:
 - Record staging application acceptance against the actual deployed staging
   revision, with synthetic-account smoke-test results. A green `main` build or
   a successful migration run does not establish staging application acceptance.
-- Resolve the dependency and migration blockers. Obtain a successful,
-  sanitized production migration report for the exact compatible schema
-  revision, including verified TLS/database identity, before/after migration
-  status, applied identifiers, backup/restore prerequisites, and a reviewed
-  recovery owner/procedure. Migrations must remain separate from application
-  deployment.
+- Resolve the dependency and migration blockers. For the empty production
+  database, follow the review-only [first-time initialization
+  runbook](production-database-initialization.md); it is not execution
+  authorization. Obtain a successful, sanitized production migration report
+  for the exact compatible schema revision, including verified TLS/database
+  identity, before/after migration status, applied identifiers, backup/restore
+  prerequisites, and a reviewed recovery owner/procedure. Migrations must
+  remain separate from application deployment.
 - Ensure every production deployment path, including direct manual dispatch,
   enforces the same release prerequisites. The existing manual
   [`deploy-render.yml`](../.github/workflows/deploy-render.yml) production

@@ -318,31 +318,14 @@ condition.
 #### Fresh hosted database initialization and baseline
 
 A new hosted database with no successful Prisma migration history is
-intentionally rejected. It requires a separate, explicitly reviewed
-initialization/baseline procedure before it can be managed by this workflow:
-
-1. Prepare a dedicated change and operator runbook naming the exact database,
-   project reference, source commit, migration files, and responsible
-   approver. Review every migration's full SQL and expected data effects.
-2. Rehearse the initialization on a disposable PostgreSQL database, including
-   the resulting schema, constraints, indexes, enum types, grants, and any
-   data/backfill assumptions. The current committed initial migrations do not
-   pass this workflow's pending-SQL gate and are not approved for automatic
-   hosted execution.
-3. Have an authorized operator use the separately approved, environment-
-   isolated procedure to apply or baseline the reviewed schema. For an
-   existing schema, record a migration as applied only after independently
-   proving that its complete schema and data effects already exist and that
-   its checksum matches the reviewed commit. Never use `migrate resolve` as a
-   shortcut for an unverified or partially applied migration.
-4. Independently verify the final schema, migration checksums/history,
-   database identity, role grants, and TLS before enabling routine workflow
-   dispatch. Record the commit, migration identifiers, evidence, and reviewer
-   approval.
-
-This is not an instruction to run the workflow against an empty database.
-The initialization/baseline procedure is not implemented or performed by this
-repository workflow, and no hosted initialization has been verified.
+intentionally rejected by the routine migration workflow. The committed
+initial migrations also fail its conservative pending-SQL gate. Use the
+standalone [Production PostgreSQL First-Time Initialization
+Runbook](production-database-initialization.md) for the reviewed migration
+manifest, reported-versus-verified production state, approvals, role/schema
+sequence, safe-stop procedure, and rehearsal evidence. The runbook is not
+authorization to execute SQL and does not make the current migrations eligible
+for this workflow.
 
 Before dispatch, the operator must confirm a recent successful database backup
 with the required retention, verify that a restore was tested against an

@@ -275,6 +275,11 @@ The committed migration history contains:
 
 The consolidated initial migration is intended for a fresh local database; it
 is not a production upgrade path or a way to baseline an existing database.
+For an empty hosted production database, see the separate
+[Production PostgreSQL First-Time Initialization
+Runbook](production-database-initialization.md). It is prepared for review
+only; it does not authorize execution, and the committed initial migrations
+remain blocked by the dependency-audit and pending-SQL gates.
 `npm run db:migrate` invokes `prisma migrate dev` and is for local development
 only. Do not use it, `prisma db push`, or `prisma migrate reset` against a
 production or unidentified database.
@@ -432,8 +437,13 @@ or runtime secret, not in source control or logs.
 5. Re-run `scripts/supabase-provision-database.sql` in the SQL Editor as
    `postgres`. Since `dwmc` now exists with the correct owner, this revokes the
    temporary database `CREATE` grant from `dwmc_migrator`. Verify it is false
-   before migration. If schema provisioning failed before creating `dwmc`,
-   rerun the bootstrap script, then retry the schema script.
+   before migration. If schema provisioning fails before creating `dwmc`, do
+   not rerun the bootstrap script or retry schema creation: close the failed
+   migrator connection, reconnect as the verified database owner, explicitly
+   revoke `CREATE` on the exact target database from `dwmc_migrator`, and
+   verify it is false. Inspect for partial objects and obtain separate
+   approval before any retry. See the production initialization runbook's
+   [safe-stop procedure](production-database-initialization.md#safe-stop-if-schema-creation-fails).
 6. Configure `DATABASE_URL` for a trusted migration job with the
    `dwmc_migrator` Session pooler URL. Keep the migration job separate from the
    application runtime and retrieve the secret from the deployment secret
