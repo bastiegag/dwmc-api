@@ -94,10 +94,24 @@ these migrations.
 Before any authorized execution:
 
 1. Independently verify the exact project reference, Session Pooler hostname,
-   port, database name, connected database owner, and `dwmc` schema. Confirm
-   the reported empty state across all non-system schemas, not only `public`.
-   Stop on any unexpected role, schema, table, extension, grant, or migration
-   history. Do not attempt to clean up or adopt pre-existing objects.
+   port, database name, connected database owner, and intended schema name
+   `dwmc`. Confirm `to_regnamespace('dwmc') IS NULL`; if the schema already
+   exists, stop and review rather than adopting it. Confirm that no DWMC
+   application objects exist in any schema, no DWMC-related roles exist
+   (including `dwmc_migrator` and `dwmc_runtime`), and no DWMC migration
+   history exists. Inventory all non-system schemas and their objects,
+   including any `_prisma_migrations` relation in any schema, and distinguish
+   DWMC history from provider-owned migration metadata.
+   Specifically confirm `to_regclass('dwmc._prisma_migrations') IS NULL`
+   before initialization. A fresh Supabase project is not expected to have no
+   database objects: provider-managed schemas and objects, including those in
+   `auth` and `storage`, may be present and are not required to be absent.
+   Record and distinguish expected provider-managed objects from unexpected
+   application objects, but do not assume an object is safe merely because it
+   is in a managed schema. Verify each relevant object's ownership, origin,
+   and purpose. Stop if any DWMC object or role already exists, an unexpected
+   application object is found, or ownership, origin, or purpose is unclear.
+   Never modify or remove provider-managed objects.
 2. Verify the CA certificate through a trusted provider channel and connect
    only with `sslmode=verify-full` and that CA. Verify the connected hostname,
    database name, and TLS state before executing SQL. Do not use a transaction
@@ -137,8 +151,10 @@ above are satisfied.
    roles with restricted attributes, validates existing roles/memberships,
    resets database grants to `CONNECT`, and temporarily grants database
    `CREATE` to `dwmc_migrator` only while `dwmc` does not exist. It does not set
-   passwords or alter existing roles. Set separate random credentials through
-   the approved secret-management process; never put them in SQL files.
+   passwords or alter existing roles. Set the migrator credential through the
+   approved secret-management process only when needed; never put it in SQL
+   files. Do not set, distribute, or expose a runtime credential until all
+   post-migration checks below pass.
 2. **Create the schema as `dwmc_migrator`.** On a separate verified TLS
    connection, run
    [`supabase-provision-schema.sql`](../scripts/supabase-provision-schema.sql)
@@ -153,22 +169,32 @@ above are satisfied.
    the migrator while retaining database `CONNECT`. Verify
    `has_database_privilege('dwmc_migrator', current_database(), 'CREATE')`
    is false before any migration operation.
-4. **Verify ownership and grants.** Confirm both roles have no elevated role
-   attributes or memberships; `dwmc` is owned by `dwmc_migrator`; runtime has
-   database `CONNECT` and schema `USAGE`, but no database/schema `CREATE`;
-   runtime has only the required application DML and sequence/type usage; and
-   runtime and `PUBLIC` cannot read or modify `dwmc._prisma_migrations`.
-   Audit effective privileges on `public` and Supabase-managed schemas
-   separately; the scripts do not revoke global Supabase grants.
+4. **Pre-migration verification.** Before the separate migration step, confirm
+   both roles have no elevated attributes or memberships; `dwmc` is owned by
+   `dwmc_migrator`; the migrator no longer has database `CREATE`; and runtime
+   has database `CONNECT` and schema `USAGE`, but no database/schema `CREATE`.
+   Confirm `to_regclass('dwmc._prisma_migrations') IS NULL`. Because this
+   table does not exist yet, do not run table-privilege checks or queries
+   against it. Audit effective privileges on `public` and Supabase-managed
+   schemas separately; the scripts do not revoke global Supabase grants.
 5. **Do not migrate or start the application under the current blockers.**
    Both committed migrations are rejected by the routine pending-SQL gate,
-   and the complete dependency audit is red. The future, separately approved
-   execution mechanism must record truthful migration history, checksums,
-   final schema, and data effects. After an approved migration completes,
-   rerun `supabase-provision-schema.sql` as `dwmc_migrator` to revoke
-   `PUBLIC`/runtime access to `_prisma_migrations`, then independently verify
-   its denial before releasing the runtime credential. Do not deploy or start
-   the application until every check passes.
+   and the complete dependency audit is red. A future, separately approved
+   initialization must use an approved mechanism that records the actual
+   migration history, checksums, final schema, and data effects.
+6. **Post-migration verification, only after separate authorization.** After
+   the approved initialization creates `dwmc._prisma_migrations`, rerun
+   `supabase-provision-schema.sql` as `dwmc_migrator` to revoke
+   `PUBLIC`/runtime access to the migration table. Then verify that its
+   migration IDs and checksums match the reviewed manifest, every expected
+   row has `finished_at` set and `rolled_back_at` null, and there are no
+   unknown or failed entries. Confirm `dwmc_runtime` has no effective
+   `SELECT`, `INSERT`, `UPDATE`, or `DELETE` privilege on the table, and that
+   its ACL grants none of those privileges to `PUBLIC`. Do not run these
+   table-specific privilege checks before the table exists. Keep runtime
+   credentials unavailable until the history, checksums, schema, and both
+   runtime/`PUBLIC` access checks pass; do not start the application before
+   then.
 
 ### Safe stop if schema creation fails
 
