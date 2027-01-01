@@ -52,12 +52,12 @@ jobs:
                     exit 1
                   fi
             - name: Check out workflow revision
-              uses: actions/checkout@v4
+              uses: actions/checkout@v7
               with:
                   ref: ${{ github.sha }}
                   persist-credentials: false
             - name: Set up Node.js
-              uses: actions/setup-node@v4
+              uses: actions/setup-node@v7
               with:
                   node-version: 24
                   cache: npm
@@ -89,12 +89,12 @@ jobs:
             actions: read
         steps:
             - name: Check out the validated source commit
-              uses: actions/checkout@v4
+              uses: actions/checkout@v7
               with:
                   ref: ${{ inputs.source_commit_sha }}
                   persist-credentials: false
             - name: Set up Node.js
-              uses: actions/setup-node@v4
+              uses: actions/setup-node@v7
               with:
                   node-version: 24
                   cache: npm
